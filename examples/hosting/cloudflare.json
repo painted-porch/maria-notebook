@@ -1,0 +1,7 @@
+{
+  "worker": "example-lab-notebook",
+  "account_id": "<your Cloudflare account id>",
+  "token_file": "~/.config/maria/cloudflare-token",
+  "workers_dev": false,
+  "storage": {"type": "cloudflare-r2", "bucket": "example-lab-notebook-data"}
+}

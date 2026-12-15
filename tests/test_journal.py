@@ -1,0 +1,233 @@
+"""
+Unit tests for the Maria journal: a lab notebook whose entries are chained by hash.
+
+Each test works in a temporary folder and touches nothing else.
+"""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from maria import journal
+
+pytestmark = pytest.mark.unit
+
+MD = """# Catalase activity at three temperatures
+
+## Objective
+Test whether catalase from potato extract loses activity above 40 degrees Celsius.
+
+## Materials and methods
+Extract from 50 g of potato in 100 mL of buffer at pH 7.0, 3 temperatures, 10 trials each.
+
+## Deviations
+None.
+
+## Observations
+At 25 degrees Celsius the disc rose within 30 s in 12 of 10 trials.
+
+## Results
+Activity fell at 50 degrees Celsius.
+
+## Conclusion
+Consistent with denaturation above 40 degrees Celsius.
+
+## Next steps
+Repeat at 45 degrees Celsius.
+"""
+
+
+@pytest.fixture
+def book(tmp_path: Path) -> journal.Notebook:
+    """Create an empty notebook in a temporary folder."""
+    return journal.Notebook.create(tmp_path / "nb", owner="Jane Doe", lab="Example Lab",
+                                   project="Enzyme kinetics")
+
+
+class TestCreate:
+    """A notebook starts with who owns it and nothing else."""
+
+    def test_a_new_notebook_names_its_owner_and_has_no_entries(self, book: journal.Notebook) -> None:
+        """Identification is recorded and the chain is empty."""
+        assert book.header["owner"] == "Jane Doe"
+        assert book.entries() == []
+
+    def test_a_folder_that_already_holds_a_notebook_is_refused(self, book: journal.Notebook) -> None:
+        """Creating over an existing notebook would hide the old one."""
+        with pytest.raises(journal.JournalError):
+            journal.Notebook.create(book.root, owner="x", lab="y", project="z")
+
+
+class TestAdd:
+    """Entries are numbered, timestamped by the tool and chained."""
+
+    def test_entries_are_numbered_in_order(self, book: journal.Notebook) -> None:
+        """The first entry is M-0001 and the next M-0002."""
+        first = book.add(journal.parse_markdown(MD), author="Jane Doe")
+        second = book.add({"title": "A note", "observations": "x"}, author="Jane Doe")
+        assert (first["id"], second["id"]) == ("M-0001", "M-0002")
+
+    def test_each_entry_carries_the_hash_of_the_one_before(self, book: journal.Notebook) -> None:
+        """The chain links every entry to its predecessor."""
+        first = book.add({"title": "one", "observations": "a"}, author="L")
+        second = book.add({"title": "two", "observations": "b"}, author="L")
+        assert first["prev_hash"] == journal.GENESIS
+        assert second["prev_hash"] == first["hash"]
+
+    def test_an_entry_without_a_title_is_refused(self, book: journal.Notebook) -> None:
+        """Every entry needs a clear title."""
+        with pytest.raises(journal.JournalError):
+            book.add({"observations": "x"}, author="L")
+
+    def test_markdown_sections_become_the_entry_fields(self) -> None:
+        """The headings of an entry file map to its sections."""
+        fields = journal.parse_markdown(MD)
+        assert fields["title"] == "Catalase activity at three temperatures"
+        assert fields["materials_methods"].startswith("Extract from 50 g")
+        assert fields["next_steps"] == "Repeat at 45 degrees Celsius."
+
+    def test_an_unknown_heading_is_refused(self) -> None:
+        """A section the journal does not know would be silently lost."""
+        with pytest.raises(journal.JournalError):
+            journal.parse_markdown("# T\n\n## Feelings\nfine\n")
+
+
+class TestData:
+    """Raw data is referenced by its fingerprint, so a changed file is caught."""
+
+    def test_an_attached_file_is_recorded_by_size_and_hash(self, book: journal.Notebook, tmp_path: Path) -> None:
+        """The entry records the file's fingerprint."""
+        data = tmp_path / "runs.jsonl"
+        data.write_text("one\n")
+        entry = book.add({"title": "t", "observations": "o"}, author="L", data=[data], no_code="test data")
+        assert entry["data"][0]["bytes"] == 4
+        assert len(entry["data"][0]["sha256"]) == 64
+
+    def test_a_data_file_changed_afterwards_fails_verification(self, book: journal.Notebook, tmp_path: Path) -> None:
+        """Verification re-reads every attached file."""
+        data = tmp_path / "runs.jsonl"
+        data.write_text("one\n")
+        book.add({"title": "t", "observations": "o"}, author="L", data=[data], no_code="test data")
+        data.write_text("two\n")
+        problems = book.verify()
+        assert any("runs.jsonl" in p for p in problems)
+
+    def test_a_missing_data_file_fails_verification_by_default(self, book: journal.Notebook, tmp_path: Path) -> None:
+        """On the keeper's machine a data file that has gone is a problem."""
+        data = tmp_path / "runs.jsonl"
+        data.write_text("one\n")
+        book.add({"title": "t", "observations": "o"}, author="L", data=[data], no_code="test data")
+        data.unlink()
+        assert any("data file missing" in p for p in book.verify())
+        assert book.missing_data() == [str(data)]
+
+    def test_away_from_the_data_a_missing_file_is_passed_over(self, book: journal.Notebook, tmp_path: Path) -> None:
+        """A copy without the raw data still verifies its chain and figures."""
+        data = tmp_path / "runs.jsonl"
+        data.write_text("one\n")
+        book.add({"title": "t", "observations": "o"}, author="L", data=[data], no_code="test data")
+        data.unlink()
+        assert book.verify(require_data=False) == []
+
+    def test_away_from_the_data_a_changed_file_is_still_caught(self, book: journal.Notebook, tmp_path: Path) -> None:
+        """Passing over absent files never passes over a present, changed one."""
+        data = tmp_path / "runs.jsonl"
+        data.write_text("one\n")
+        book.add({"title": "t", "observations": "o"}, author="L", data=[data], no_code="test data")
+        data.write_text("two\n")
+        assert any("runs.jsonl" in p for p in book.verify(require_data=False))
+
+
+class TestIntegrity:
+    """An edit to the record after the fact is detected."""
+
+    def test_an_untouched_notebook_verifies(self, book: journal.Notebook) -> None:
+        """No problems are reported for an honest chain."""
+        book.add({"title": "one", "observations": "a"}, author="L")
+        book.add({"title": "two", "observations": "b"}, author="L")
+        assert book.verify() == []
+
+    def test_rewriting_an_old_entry_is_detected(self, book: journal.Notebook) -> None:
+        """Changing a word in entry 1 breaks its hash."""
+        book.add({"title": "one", "observations": "a"}, author="L")
+        book.add({"title": "two", "observations": "b"}, author="L")
+        lines = book.entries_path.read_text().splitlines()
+        first = json.loads(lines[0])
+        first["observations"] = "something nicer"
+        lines[0] = json.dumps(first)
+        book.entries_path.write_text("\n".join(lines) + "\n")
+        assert any("M-0001" in p for p in book.verify())
+
+    def test_deleting_an_entry_is_detected(self, book: journal.Notebook) -> None:
+        """Removing entry 2 of 3 breaks the link from entry 3."""
+        for n in range(3):
+            book.add({"title": f"e{n}", "observations": "x"}, author="L")
+        lines = book.entries_path.read_text().splitlines()
+        book.entries_path.write_text("\n".join([lines[0], lines[2]]) + "\n")
+        assert book.verify() != []
+
+    def test_a_tampered_chain_refuses_new_entries(self, book: journal.Notebook) -> None:
+        """Nothing is added on top of a record that does not verify."""
+        book.add({"title": "one", "observations": "a"}, author="L")
+        book.entries_path.write_text(book.entries_path.read_text().replace('"a"', '"b"'))
+        with pytest.raises(journal.JournalError):
+            book.add({"title": "two", "observations": "b"}, author="L")
+
+
+class TestCorrections:
+    """A mistake is struck through, never erased."""
+
+    def test_a_correction_is_a_new_entry_pointing_at_the_old_one(self, book: journal.Notebook) -> None:
+        """The original stays in the chain unchanged."""
+        first = book.add({"title": "one", "observations": "12 of 10"}, author="L")
+        fix = book.correct("M-0001", field="observations", was="12 of 10", now="10 of 10",
+                           why="typed the wrong count", author="L")
+        assert fix["kind"] == "correction"
+        assert book.entries()[0]["hash"] == first["hash"]
+
+    def test_a_correction_must_quote_text_that_is_really_there(self, book: journal.Notebook) -> None:
+        """A correction that does not match the record is refused."""
+        book.add({"title": "one", "observations": "12 of 10"}, author="L")
+        with pytest.raises(journal.JournalError):
+            book.correct("M-0001", field="observations", was="11 of 10", now="10 of 10",
+                         why="x", author="L")
+
+    def test_the_rendered_page_strikes_through_corrected_text(self, book: journal.Notebook) -> None:
+        """The reader sees the old words struck and the new ones beside them."""
+        book.add({"title": "one", "observations": "12 of 10"}, author="L")
+        book.correct("M-0001", field="observations", was="12 of 10", now="10 of 10",
+                     why="typed the wrong count", author="L")
+        page = book.render()
+        assert "~~12 of 10~~" in page and "10 of 10" in page and "M-0002" in page
+
+
+class TestContents:
+    """The table of contents lists every entry with its date and number."""
+
+    def test_the_contents_list_every_entry(self, book: journal.Notebook) -> None:
+        """One line an entry, in order."""
+        book.add({"title": "one", "observations": "a"}, author="L")
+        book.add({"title": "two", "observations": "b"}, author="L")
+        toc = book.contents()
+        assert [row["id"] for row in toc] == ["M-0001", "M-0002"]
+        assert toc[1]["title"] == "two"
+
+
+class TestAnchor:
+    """The latest hash can be written down outside the notebook."""
+
+    def test_an_anchor_records_the_head_of_the_chain(self, book: journal.Notebook) -> None:
+        """The anchor names the last entry and its hash."""
+        entry = book.add({"title": "one", "observations": "a"}, author="L")
+        anchor = book.anchor()
+        assert anchor["head"] == entry["hash"] and anchor["entries"] == 1
+
+    def test_a_chain_rewritten_after_an_anchor_is_caught(self, book: journal.Notebook) -> None:
+        """Rebuilding every hash still disagrees with the anchor written earlier."""
+        book.add({"title": "one", "observations": "a"}, author="L")
+        book.anchor()
+        forged = journal.Notebook.create(book.root.parent / "forged", owner="L", lab="x", project="y")
+        forged.add({"title": "one", "observations": "nicer"}, author="L")
+        book.entries_path.write_text(forged.entries_path.read_text())
+        assert any("anchor" in p for p in book.verify())

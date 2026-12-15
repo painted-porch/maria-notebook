@@ -1,0 +1,21 @@
+# Changelog
+
+All notable changes are recorded here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
+
+## Unreleased
+
+## 0.1.0
+
+The first public release.
+
+- A notebook is a folder of plain files; entries are numbered, time-stamped by the tool, and sealed into a SHA-256 hash chain.
+- `maria verify` checks the numbering, the chain, every entry's hash, every figure, every data file and every anchor.
+- Entries are written as Markdown with the standard seven sections, or with sections chosen per notebook (`maria init --sections`).
+- Corrections and topic labels are new entries; nothing is ever edited.
+- Raw data is recorded by path, size and SHA-256; an entry with data names the committed code that made it (`--code`) or the reason there is none (`--no-code`).
+- `maria publish` commits the record and pushes it to any git host, refusing while a new entry's code commit is not on its remote.
+- `maria store` and `maria verify --bucket` copy data to a folder, any S3-compatible bucket, or Cloudflare R2, and check the copies.
+- `maria site` and `maria serve` build a static viewer; `maria deploy` uploads it to Cloudflare.
+- Links to code at its commit on GitHub, GitLab, Codeberg and Bitbucket.
+- No runtime dependencies beyond the Python standard library.

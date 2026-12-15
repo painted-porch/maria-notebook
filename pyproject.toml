@@ -1,0 +1,64 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "maria-notebook"
+version = "0.1.0"
+description = "A laboratory notebook kept as plain files whose entries are chained by hash, so a change after the fact is detectable."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "The maria-notebook authors" }]
+requires-python = ">=3.11"
+dependencies = []
+keywords = ["lab notebook", "electronic lab notebook", "ELN", "reproducibility",
+            "research data", "provenance", "hash chain", "open science"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://github.com/painted-porch/maria-notebook"
+Documentation = "https://github.com/painted-porch/maria-notebook/tree/main/docs"
+Issues = "https://github.com/painted-porch/maria-notebook/issues"
+Changelog = "https://github.com/painted-porch/maria-notebook/blob/main/CHANGELOG.md"
+
+[project.optional-dependencies]
+# Exact versions, so a check gives the same answer on every machine and in CI; bump them on purpose.
+dev = ["pytest==9.2.0", "mypy==1.19.1", "ruff==0.15.5"]
+
+[project.scripts]
+maria = "maria.cli:main"
+
+[tool.setuptools]
+packages = ["maria"]
+
+[tool.setuptools.package-data]
+maria = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["unit: fast, isolated", "slow: takes more than a second"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+# Errors, pyflakes, warnings, bugbear, pyupgrade, simplify and ruff's own rules; long lines are left to judgment.
+select = ["E4", "E7", "E9", "F", "W", "B", "UP", "SIM", "RUF"]

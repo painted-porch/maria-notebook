@@ -1,0 +1,4 @@
+{
+  "storage": {"type": "folder", "path": "/Volumes/LabShare/catalase-data"},
+  "keep_local": ["~/restricted"]
+}

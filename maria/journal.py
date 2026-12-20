@@ -703,27 +703,42 @@ class Notebook:
         Raises
         ------
         JournalError
-            When the entry or field does not exist, or ``was`` is empty, not in
-            it, or in it more than once.
+            When the entry or field does not exist, ``was`` is empty, not in it,
+            in it more than once, or overlaps words an earlier correction changed.
         """
-        found = next((e for e in self.entries() if e["id"] == target), None)
-        if found is None:
-            raise JournalError(f"no entry {target}")
         if not was:
             raise JournalError("--was is empty: quote the exact words being corrected")
-        times = str(found.get(field) or "").count(was)
-        if times == 0:
-            raise JournalError(f"{target}'s {field} does not contain {was!r}")
-        if times > 1:
-            raise JournalError(f"{was!r} appears {times} times in {target}'s {field}: quote enough of"
-                               " the surrounding words to pick out the one being corrected")
         if not why.strip():
             raise JournalError("a correction needs a reason")
-        return self._append({"kind": "correction", "title": f"Correction to {target}",
-                             "corrects": {"id": target, "field": field, "was": was,
-                                          "now": now, "why": why},
-                             "data": [], "refs": [target],
-                             "topics": self.topics_of()[target]}, author)
+        with self._locked():
+            entries = self.entries()
+            found = next((e for e in entries if e["id"] == target), None)
+            if found is None:
+                raise JournalError(f"no entry {target}")
+            text = str(found.get(field) or "")
+            times = text.count(was)
+            if times == 0:
+                raise JournalError(f"{target}'s {field} does not contain {was!r}")
+            if times > 1:
+                raise JournalError(f"{was!r} appears {times} times in {target}'s {field}: quote"
+                                   " enough of the surrounding words to pick out the one being"
+                                   " corrected")
+            start = text.index(was)
+            for earlier in entries:
+                c = earlier.get("corrects") or {}
+                if earlier["kind"] != "correction" or c.get("id") != target or c.get("field") != field:
+                    continue
+                spans = [(i, i + len(c["was"])) for i in range(len(text)) if text.startswith(c["was"], i)]
+                if any(a < start + len(was) and start < b for a, b in spans):
+                    raise JournalError(f"{target}'s {field} is already corrected there by"
+                                       f" {earlier['id']} ({c['was']!r} to {c['now']!r}); a second"
+                                       " correction of the same words is refused. If that"
+                                       f" correction is wrong, add a note with --ref {earlier['id']}")
+            return self._append_locked({"kind": "correction", "title": f"Correction to {target}",
+                                        "corrects": {"id": target, "field": field, "was": was,
+                                                     "now": now, "why": why},
+                                        "data": [], "refs": [target],
+                                        "topics": self.topics_of(entries)[target]}, author)
 
     def anchor(self) -> dict[str, Any]:
         """

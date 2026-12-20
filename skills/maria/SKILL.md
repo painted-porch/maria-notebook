@@ -81,6 +81,7 @@ To fix a mistake, quote the exact words and give the reason; the quoted words mu
 maria correct M-0005 --field observations --was "12 of 10" --now "10 of 10" --why "typed the wrong count"
 ```
 
+A correction is made once: Maria refuses a second correction of the same words, so check `maria toc` before repeating one after an interruption.
 A sealed entry cannot gain a section; to add something missing, write a new entry with `--ref` to the original.
 A wrong topic is fixed with `maria label <topic> <id> --remove`, then `maria label <right topic> <id>` (add `--new` if that topic does not exist yet).
 

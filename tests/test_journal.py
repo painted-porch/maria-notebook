@@ -353,3 +353,29 @@ class TestCorrectionQuotes:
         """Quoting enough to be unique works."""
         nb.correct("M-0001", "observations", "4 of 10 again", "5 of 10 again", "why", author="J")
         assert "~~4 of 10 again~~ 5 of 10 again" in nb.render()
+
+    def test_the_same_correction_twice_is_refused(self, tmp_path: Path) -> None:
+        """A repeated correction would nest strikethroughs for good; the second is refused."""
+        nb = journal.Notebook.create(tmp_path / "nb2", owner="J", lab="L", project="P")
+        nb.add({"title": "t", "observations": "12 of 10 discs rose"}, author="J")
+        nb.correct("M-0001", "observations", "12 of 10", "10 of 10", "typo", author="J")
+        with pytest.raises(journal.JournalError, match="M-0002"):
+            nb.correct("M-0001", "observations", "12 of 10", "10 of 10", "typo", author="J")
+        assert len(nb.entries()) == 2
+
+    def test_a_correction_overlapping_an_earlier_one_is_refused(self, tmp_path: Path) -> None:
+        """Words that overlap words already corrected are refused too."""
+        nb = journal.Notebook.create(tmp_path / "nb3", owner="J", lab="L", project="P")
+        nb.add({"title": "t", "observations": "12 of 10 discs rose"}, author="J")
+        nb.correct("M-0001", "observations", "12 of 10", "10 of 10", "typo", author="J")
+        with pytest.raises(journal.JournalError, match="already corrected"):
+            nb.correct("M-0001", "observations", "of 10 discs", "of 10 disks", "spelling", author="J")
+
+    def test_separate_words_in_the_same_field_can_each_be_corrected(self, tmp_path: Path) -> None:
+        """Two corrections to different, non-overlapping words both stand."""
+        nb = journal.Notebook.create(tmp_path / "nb4", owner="J", lab="L", project="P")
+        nb.add({"title": "t", "observations": "12 of 10 discs rose at 52 C"}, author="J")
+        nb.correct("M-0001", "observations", "12 of 10", "10 of 10", "typo", author="J")
+        nb.correct("M-0001", "observations", "52 C", "50 C", "misread", author="J")
+        text = nb.render()
+        assert "~~12 of 10~~ 10 of 10" in text and "~~52 C~~ 50 C" in text

@@ -51,18 +51,25 @@ def _options(command: str) -> set[str]:
 
 
 def test_the_skill_names_only_real_commands_and_options() -> None:
-    """Every `maria <command> --option` the agent skill tells an agent to run exists."""
+    """Every `maria <command> --option` the agent skill tells an agent to run exists.
+
+    A command continued onto the next line with a backslash is read whole, and an option
+    mentioned anywhere else in the skill must belong to at least one command.
+    """
     parser = cli.build_parser()
     commands = set(next(a for a in parser._actions if a.dest == "command").choices)
-    text = (SKILL / "SKILL.md").read_text()
-    for line in re.findall(r"maria (\w+)([^`\n]*)", text):
-        command, rest = line
+    every = {o for c in commands for o in _options(c)} | {o for a in parser._actions
+                                                          for o in a.option_strings}
+    text = (SKILL / "SKILL.md").read_text().replace("\\\n", " ")
+    for command, rest in re.findall(r"maria (?:--notebook \S+ )?(\w+)([^`\n]*)", text):
         if command not in commands:
             continue
-        for option in re.findall(r"(--[a-z-]+)", rest):
+        for option in re.findall(r"(--[a-z][a-z-]*)", rest):
             assert option in _options(command), f"maria {command} has no {option}"
-    used = {c for c, _ in re.findall(r"`maria (\w+)([^`]*)`", text)}
+    used = {c for c, _ in re.findall(r"`maria (?:--notebook \S+ )?(\w+)([^`]*)`", text)}
     assert used <= commands, f"the skill names commands maria lacks: {used - commands}"
+    named = set(re.findall(r"(?<![\w-])(--[a-z][a-z-]*)", text))
+    assert named <= every, f"the skill names options maria lacks: {named - every}"
 
 
 def test_the_skill_has_the_frontmatter_an_agent_needs() -> None:

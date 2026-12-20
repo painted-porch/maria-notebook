@@ -231,3 +231,22 @@ class TestAnchor:
         forged.add({"title": "one", "observations": "nicer"}, author="L")
         book.entries_path.write_text(forged.entries_path.read_text())
         assert any("anchor" in p for p in book.verify())
+
+
+class TestTextOutsideSections:
+    """Text an entry file holds outside any known section is refused, never silently dropped."""
+
+    def test_text_before_the_first_section_is_refused(self) -> None:
+        """A line between the title and the first section would be lost, so it is refused."""
+        with pytest.raises(journal.JournalError, match="before the first"):
+            journal.parse_markdown("# T\nA stray sentence.\n\n## Observations\nx\n")
+
+    def test_a_smaller_heading_before_any_section_is_refused(self) -> None:
+        """`### Objective` (as `maria render` prints) is not a section heading; refuse it."""
+        with pytest.raises(journal.JournalError, match="## "):
+            journal.parse_markdown("# T\n### Objective\nfind x\n")
+
+    def test_blank_lines_and_sub_headings_inside_a_section_are_kept(self) -> None:
+        """Blank lines are fine anywhere, and a `###` line inside a section is part of it."""
+        fields = journal.parse_markdown("# T\n\n\n## Observations\n### Tray 1\n4 of 10\n")
+        assert fields["observations"] == "### Tray 1\n4 of 10"

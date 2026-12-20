@@ -187,7 +187,8 @@ def parse_markdown(text: str, sections: dict[str, str] | None = None) -> dict[st
     Raises
     ------
     JournalError
-        When there is no title, or a heading the journal does not know.
+        When there is no title, a heading the journal does not know, or
+        text between the title and the first section (it would be lost).
     """
     known = SECTIONS if sections is None else sections
     by_heading = {heading.lower(): key for key, heading in known.items()}
@@ -211,6 +212,10 @@ def parse_markdown(text: str, sections: dict[str, str] | None = None) -> dict[st
             current, lines = by_heading[heading], []
         elif current is not None:
             lines.append(line)
+        elif line.strip():
+            raise JournalError(f"text before the first section would be lost: {line.strip()!r};"
+                               " put it under a '## ' heading, one of"
+                               f" {list(known.values())}")
     close()
     if not fields.get("title"):
         raise JournalError("an entry needs a '# Title' line")
@@ -554,13 +559,13 @@ class Notebook:
         return [code_print(p) for p in code]
 
     def _check_topics(self, entries: list[dict[str, Any]], topics: list[str],
-                      new_topics: list[str]) -> list[str]:
+                      new_topics: list[str], start_hint: str = "--new-topic") -> list[str]:
         """Refuse an unknown topic, a topic started twice, or a badly named new one; return them all."""
         known = self.known_topics(entries)
         unknown = [t for t in topics if t not in known]
         if unknown:
             raise JournalError(f"no such topic: {unknown}; the notebook's topics are {known}"
-                               " (start a new one with --new-topic)")
+                               f" (start a new one with {start_hint})")
         started = [t for t in new_topics if t in known]
         if started:
             raise JournalError(f"topic already started: {started}; name it with --topic")
@@ -610,7 +615,8 @@ class Notebook:
             missing = [i for i in ids if i not in known]
             if missing:
                 raise JournalError(f"no such entries: {missing}")
-            self._check_topics(entries, [] if new else [topic], [topic] if new else [])
+            self._check_topics(entries, [] if new else [topic], [topic] if new else [],
+                               start_hint="--new")
             held = self.topics_of(entries)
             if remove:
                 without = [i for i in ids if topic not in held[i]]

@@ -25,6 +25,11 @@ Documentation: https://github.com/painted-porch/maria-notebook/tree/main/docs
 3. If there is none, ask the user once which folder holds the notebook, or whether to start one, and suggest they write the answer into the project's instructions.
    Start a notebook only when the user agrees: `maria init <folder> --owner "<name>" --lab "<lab>" --project "<project>"`.
 
+Then name the notebook in every command, as `maria --notebook <folder> <command> ...`, unless the current folder is the notebook itself.
+Without `--notebook`, Maria uses the notebook in the current folder or the nearest folder above it, which may be the wrong one or none.
+Give the draft and every `--data`, `--code` and `--figure` path as an absolute path, so each points at the right file from any folder.
+The examples below leave `--notebook <folder>` out for brevity.
+
 Run `maria verify` before the first entry of a session.
 If it fails, stop and tell the user; do not add anything on top of a broken record (Maria refuses anyway).
 
@@ -43,9 +48,9 @@ Never wait to tidy up first: a notebook's value is that it is written as the wor
 
 ## How to write an entry
 
-1. Run `maria toc` and read a recent entry (for example `maria render | head -80`) to learn this notebook's sections and topics.
-   The standard sections are Objective, Materials and methods, Deviations, Observations, Results, Conclusion and Next steps, but a notebook may have its own (`notebook.json` lists them).
-2. Write the entry as Markdown in the notebook's `drafts/` folder: a `# Title` line, then `## ` sections with the notebook's exact headings.
+1. Learn the notebook's sections and topics: `cat notebook.json` (a `sections` key lists the notebook's own headings; without one, the standard sections are Objective, Materials and methods, Deviations, Observations, Results, Conclusion and Next steps), `maria topics`, and `maria toc` for the latest entries.
+2. Write the entry as Markdown in the notebook's `drafts/` folder: a `# Title` line, then each section under a `## ` heading (two hashes) with the notebook's exact wording.
+   Put nothing between the title and the first section, and do not copy the `###` headings that `maria render` prints: Maria refuses a draft with text outside its sections.
    Follow `WRITING.md` beside this file.
 3. Add it:
 
@@ -64,6 +69,7 @@ maria add drafts/<file>.md --kind experiment --topic <topic> --ref <ids it build
    - It refuses until every new entry's code commit is pushed: push the code, then publish again.
    - Exit status 3 means the record was pushed but the viewer was not uploaded: run `maria deploy`.
    - Exit status 4 means the record was pushed but the data copy failed: run `maria store`.
+   - Exit status 5 means both: run `maria deploy`, then `maria store`.
 5. At the end of a day's work, or after a result the user may share, run `maria publish --anchor`.
 
 ## Corrections
@@ -76,7 +82,7 @@ maria correct M-0005 --field observations --was "12 of 10" --now "10 of 10" --wh
 ```
 
 A sealed entry cannot gain a section; to add something missing, write a new entry with `--ref` to the original.
-A wrong topic is fixed with `maria label <topic> <id> --remove`, then `maria label <right topic> <id>`.
+A wrong topic is fixed with `maria label <topic> <id> --remove`, then `maria label <right topic> <id>` (add `--new` if that topic does not exist yet).
 
 ## Rules
 

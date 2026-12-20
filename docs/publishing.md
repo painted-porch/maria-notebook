@@ -42,6 +42,7 @@ If only the push failed (for example, no network), run `maria publish` again lat
 | 2 | Refused (for example, the code commit is not pushed, or the published record was changed). | Read the message; it says what to do. |
 | 3 | The record was pushed, but the viewer was not uploaded. | Run `maria deploy`. |
 | 4 | The record was pushed, but not every data file was copied. | Run `maria store`. |
+| 5 | The record was pushed, but neither was the viewer uploaded nor every data file copied. | Run `maria deploy`, then `maria store`. |
 
 ## Keeping the data out of git
 

@@ -256,3 +256,19 @@ class TestCommandLine:
         capsys.readouterr()
         assert cli.main(["--notebook", nb, "topics"]) == 0
         assert "kinetics" in capsys.readouterr().out
+
+
+class TestRefusalHints:
+    """A refusal names the option that would work for the command that was run."""
+
+    def test_label_with_an_unknown_topic_points_to_new(self, book: journal.Notebook) -> None:
+        """`maria label` starts a topic with --new, so that is what its refusal suggests."""
+        entry(book, "a")
+        with pytest.raises(journal.JournalError) as raised:
+            book.label("enzymes", ["M-0001"], author="L")
+        assert "--new" in str(raised.value) and "--new-topic" not in str(raised.value)
+
+    def test_add_with_an_unknown_topic_points_to_new_topic(self, book: journal.Notebook) -> None:
+        """`maria add` starts a topic with --new-topic."""
+        with pytest.raises(journal.JournalError, match="--new-topic"):
+            entry(book, "a", topics=["enzymes"])

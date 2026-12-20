@@ -40,7 +40,8 @@ reads every copy back and checks it against the record.
 Exit status: 0 done, 1 the record (or, with ``--bucket``, a stored copy) does
 not verify, 2 the request was refused, 3 the record was pushed but the viewer
 was not uploaded (run ``deploy`` again), 4 the record was pushed and the viewer
-uploaded but the data was not all copied (run ``store`` again).
+uploaded but the data was not all copied (run ``store`` again), 5 the record was pushed
+but neither the viewer was uploaded nor the data all copied (run ``deploy`` and ``store``).
 """
 
 from __future__ import annotations
@@ -267,7 +268,7 @@ def main(argv: list[str] | None = None) -> int:
                 except JournalError as exc:
                     print(f"pushed, but the viewer was not uploaded: {exc}\n"
                           "run `maria deploy` to try the upload again", file=sys.stderr)
-                    return 3
+                    return 3 if copied else 5
                 print(f"uploaded the viewer to the Worker {up['worker']}"
                       + (f": {up['url']}" if up['url'] else " (its workers.dev address is off)"))
             if not copied:

@@ -703,13 +703,20 @@ class Notebook:
         Raises
         ------
         JournalError
-            When the entry or field does not exist, or ``was`` is not in it.
+            When the entry or field does not exist, or ``was`` is empty, not in
+            it, or in it more than once.
         """
         found = next((e for e in self.entries() if e["id"] == target), None)
         if found is None:
             raise JournalError(f"no entry {target}")
-        if was not in str(found.get(field) or ""):
+        if not was:
+            raise JournalError("--was is empty: quote the exact words being corrected")
+        times = str(found.get(field) or "").count(was)
+        if times == 0:
             raise JournalError(f"{target}'s {field} does not contain {was!r}")
+        if times > 1:
+            raise JournalError(f"{was!r} appears {times} times in {target}'s {field}: quote enough of"
+                               " the surrounding words to pick out the one being corrected")
         if not why.strip():
             raise JournalError("a correction needs a reason")
         return self._append({"kind": "correction", "title": f"Correction to {target}",

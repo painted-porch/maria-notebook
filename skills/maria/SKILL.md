@@ -75,7 +75,7 @@ maria add /abs/path/to/notebook/drafts/<file>.md --kind experiment --topic <topi
 ## Corrections
 
 Never edit `entries.jsonl`, `anchors.jsonl` or anything in `figures/`.
-To fix a mistake, quote the exact words and give the reason:
+To fix a mistake, quote the exact words and give the reason; the quoted words must appear exactly once in that section, so quote enough of them to be unique:
 
 ```bash
 maria correct M-0005 --field observations --was "12 of 10" --now "10 of 10" --why "typed the wrong count"

@@ -125,7 +125,7 @@ A mistake is corrected by a new entry, never by an edit:
 maria correct M-0005 --field observations --was "12 of 10" --now "10 of 10" --why "typed the wrong count"
 ```
 
-`--was` must quote words that are in that section of that entry, exactly.
+`--was` must quote words that are in that section of that entry, exactly, and only once: if they appear twice, quote enough of the surrounding words to pick out the one meant.
 The viewer and `maria render` show the old words struck through beside the new ones, with a link to the correction.
 
 ## When something cannot be corrected in place

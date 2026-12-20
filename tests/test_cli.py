@@ -66,3 +66,25 @@ class TestViewer:
         assert run("--notebook", str(nb), "add", str(entry), "--figure", str(picture), "The gel") == 0
         assert run("--notebook", str(nb), "site", "--out", str(tmp_path / "out")) == 0
         assert "The gel" in (tmp_path / "out" / "M-0001.html").read_text()
+
+
+class TestDraftFiles:
+    """A draft that cannot be read is refused (exit 2) with a message, never a traceback."""
+
+    def notebook(self, tmp_path: Path) -> str:
+        nb = tmp_path / "nb"
+        run("init", str(nb), "--owner", "J", "--lab", "L", "--project", "P")
+        return str(nb)
+
+    def test_a_missing_draft_is_refused(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        """Exit 2 and the file named, so an agent does not read it as a broken record."""
+        assert run("--notebook", self.notebook(tmp_path), "add", str(tmp_path / "nope.md")) == 2
+        assert "nope.md" in capsys.readouterr().err
+
+    def test_a_draft_that_is_not_utf8_is_refused(self, tmp_path: Path,
+                                                 capsys: pytest.CaptureFixture[str]) -> None:
+        """Bytes that are not UTF-8 are refused rather than crashing."""
+        bad = tmp_path / "bad.md"
+        bad.write_bytes(b"# T\n## Observations\n\xff\xfe\n")
+        assert run("--notebook", self.notebook(tmp_path), "add", str(bad)) == 2
+        assert "UTF-8" in capsys.readouterr().err

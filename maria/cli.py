@@ -91,6 +91,18 @@ def _storage(book: Notebook) -> tuple[dict[str, Any], store.Storage]:
     return config, store.open_storage(config, lambda: deploy.token(config))
 
 
+def _read_draft(path: Path) -> str:
+    """Read an entry's Markdown draft, refusing a missing or unreadable file by name."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise JournalError(f"no such draft: {path}") from None
+    except UnicodeDecodeError:
+        raise JournalError(f"{path} is not UTF-8 text; save the draft as UTF-8") from None
+    except OSError as exc:
+        raise JournalError(f"cannot read the draft {path}: {exc.strerror}") from None
+
+
 def _count(n: int, one: str, many: str | None = None) -> str:
     """Say a number with its noun: 1 entry, 2 entries."""
     return f"{n} {one if n == 1 else (many or one + 's')}"
@@ -189,7 +201,7 @@ def main(argv: list[str] | None = None) -> int:
         book = Notebook(Path(args.notebook)) if args.notebook else find_notebook(Path.cwd())
         author = getattr(args, "author", None) or book.header["owner"]
         if args.command == "add":
-            entry = book.add(parse_markdown(Path(args.file).read_text(), book.sections), author=author,
+            entry = book.add(parse_markdown(_read_draft(Path(args.file)), book.sections), author=author,
                              kind=args.kind, data=[Path(p) for p in args.data],
                              refs=args.ref, work_date=args.work_date,
                              figures=[(Path(f), c) for f, c in args.figure],

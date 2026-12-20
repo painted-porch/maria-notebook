@@ -327,3 +327,29 @@ class TestTextOutsideSections:
     def test_a_bare_hash_inside_a_section_is_text(self) -> None:
         """A lone '#' after the title is not a section, so it stays in the section's text."""
         assert journal.parse_markdown("# T\n## Objective\nx\n#\ny\n")["objective"] == "x\n#\ny"
+
+
+class TestCorrectionQuotes:
+    """A correction must quote words that pick out exactly one place in the field."""
+
+    @pytest.fixture
+    def nb(self, tmp_path: Path) -> journal.Notebook:
+        book = journal.Notebook.create(tmp_path / "nb", owner="J", lab="L", project="P")
+        book.add({"title": "t", "observations": "4 of 10 then 4 of 10 again"}, author="J")
+        return book
+
+    def test_an_empty_was_is_refused(self, nb: journal.Notebook) -> None:
+        """Empty words match everywhere, which would garble the entry's page for good."""
+        with pytest.raises(journal.JournalError, match="empty"):
+            nb.correct("M-0001", "observations", "", "x", "why", author="J")
+        assert len(nb.entries()) == 1
+
+    def test_words_found_twice_are_refused(self, nb: journal.Notebook) -> None:
+        """Ambiguous words would strike every copy; quote enough to pick one."""
+        with pytest.raises(journal.JournalError, match="2 times"):
+            nb.correct("M-0001", "observations", "4 of 10", "5 of 10", "why", author="J")
+
+    def test_words_found_once_are_corrected(self, nb: journal.Notebook) -> None:
+        """Quoting enough to be unique works."""
+        nb.correct("M-0001", "observations", "4 of 10 again", "5 of 10 again", "why", author="J")
+        assert "~~4 of 10 again~~ 5 of 10 again" in nb.render()

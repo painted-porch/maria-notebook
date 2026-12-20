@@ -102,6 +102,9 @@ ADD_KINDS = ("experiment", "observation", "plan", "note")
 #: then three or more backticks or tildes; a backtick fence's info string has no backtick, so
 #: "```x``` is the command" is inline code. It closes on a line of at least as many of the same.
 FENCE_OPEN = re.compile(r" {0,3}(`{3,}(?![^`]*`)|~{3,})")
+#: A heading line, as Markdown (CommonMark) defines it: at most three spaces, one to six #
+#: characters, then a space (or the end of the line). Group 1 is the #s, group 2 the text.
+HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$")
 #: A topic's name: lowercase words joined by hyphens, such as ``cell-culture``.
 TOPIC_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
@@ -218,19 +221,25 @@ def parse_markdown(text: str, sections: dict[str, str] | None = None) -> dict[st
                                    " put it under a '## ' heading, one of"
                                    f" {list(known.values())}")
             lines.append(line)
-        elif line.startswith("# ") and "title" not in fields:
-            fields["title"] = line[2:].strip()
-        elif line.startswith("## "):
-            close()
-            heading = line[3:].strip().lower()
-            if heading not in by_heading:
-                raise JournalError(f"unknown section heading: {line[3:].strip()!r};"
+        elif (head := HEADING.match(line)) and len(head.group(1)) == 1 and current is None \
+                and "title" not in fields:
+            fields["title"] = (head.group(2) or "").strip()
+        elif head and len(head.group(1)) == 2:
+            name = (head.group(2) or "").strip()
+            if "title" not in fields:
+                raise JournalError("an entry needs a '# Title' line before its first section")
+            if name.lower() not in by_heading:
+                raise JournalError(f"unknown section heading: {name!r};"
                                    f" use one of {list(known.values())}")
-            current, lines = by_heading[heading], []
-        elif (line.startswith("#") and line.lstrip("#").startswith(" ")
-              and line.lstrip("#").strip().lower() in by_heading):
+            close()
+            key = by_heading[name.lower()]
+            if key in fields:
+                raise JournalError(f"the section {name!r} is written twice; the second would replace"
+                                   " the first, so put everything under one heading")
+            current, lines = key, []
+        elif head and (head.group(2) or "").strip().lower() in by_heading:
             raise JournalError(f"{line.strip()!r} uses the wrong heading level for a section:"
-                               f" write it as '## {line.lstrip('#').strip()}'")
+                               f" write it as '## {(head.group(2) or '').strip()}'")
         elif current is not None:
             lines.append(line)
         elif line.strip():

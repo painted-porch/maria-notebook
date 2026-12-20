@@ -296,3 +296,34 @@ class TestTextOutsideSections:
         fields = journal.parse_markdown(draft)
         assert fields["objective"] == "```x``` is the command"
         assert fields["results"] == "4 of 10\n```bash\nls\n```"
+
+    def test_a_section_written_twice_is_refused(self) -> None:
+        """A second '## Results' would overwrite the first, so it is refused."""
+        with pytest.raises(journal.JournalError, match="twice"):
+            journal.parse_markdown("# T\n## Results\nfirst 4 of 10\n## Observations\no\n"
+                                   "## Results\nsecond 6 of 10\n")
+
+    def test_an_indented_heading_is_a_heading(self) -> None:
+        """Up to three spaces may precede a heading, as Markdown allows."""
+        fields = journal.parse_markdown("# T\n## Observations\no\n   ## Results\n4 of 10\n")
+        assert fields["observations"] == "o" and fields["results"] == "4 of 10"
+
+    def test_an_indented_section_name_at_the_wrong_level_is_refused(self) -> None:
+        """The heading-level rule sees through up to three spaces too."""
+        with pytest.raises(journal.JournalError, match="## Results"):
+            journal.parse_markdown("# T\n## Objective\nx\n  ### Results\n4 of 10\n")
+
+    def test_the_title_must_come_before_the_first_section(self) -> None:
+        """A '# ' line inside a section is not taken as the title of a draft that lacks one."""
+        with pytest.raises(journal.JournalError, match="Title"):
+            journal.parse_markdown("## Objective\nx\n# Notes from Tuesday\ny\n")
+
+    @pytest.mark.parametrize("draft", ["# T\n## Objective\nx\n##\ny\n", "#\n## Objective\nx\n"])
+    def test_an_empty_heading_is_refused_not_a_crash(self, draft: str) -> None:
+        """A bare '##' or '#' line is refused with a message, never an exception."""
+        with pytest.raises(journal.JournalError):
+            journal.parse_markdown(draft)
+
+    def test_a_bare_hash_inside_a_section_is_text(self) -> None:
+        """A lone '#' after the title is not a section, so it stays in the section's text."""
+        assert journal.parse_markdown("# T\n## Objective\nx\n#\ny\n")["objective"] == "x\n#\ny"

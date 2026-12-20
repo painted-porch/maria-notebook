@@ -389,3 +389,13 @@ class TestCorrectionQuotes:
         text = nb.render()
         assert ("~~12 of 10~~ 10 of 10 (corrected in M-0002) discs;"
                 " ~~10 of 10~~ 9 of 10 (corrected in M-0003) trays") in text
+
+    def test_a_correction_of_a_digit_does_not_break_an_earlier_one(self, tmp_path: Path) -> None:
+        """Placeholders hold no digits, so correcting '0' cannot reach into an earlier mark."""
+        nb = journal.Notebook.create(tmp_path / "nb6", owner="J", lab="L", project="P")
+        nb.add({"title": "t", "observations": "n=1 run, failures: 0"}, author="J")
+        nb.correct("M-0001", "observations", "n=1", "n=2", "miscounted", author="J")
+        nb.correct("M-0001", "observations", "0", "3", "misread", author="J")
+        text = nb.render()
+        assert "~~n=1~~ n=2 (corrected in M-0002) run, failures: ~~0~~ 3 (corrected in M-0003)" in text
+        assert not any(0xE000 <= ord(ch) <= 0xF8FF for ch in text)

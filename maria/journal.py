@@ -810,7 +810,7 @@ class Notebook:
                     for fix in fixes.get(e["id"], []):
                         c = fix["corrects"]
                         if c["field"] == key and c["was"] in text:
-                            mark = f"\ue000{len(marks)}\ue001"
+                            mark = chr(0xE100 + len(marks))  # one private-use character: no digit or letter to match
                             marks[mark] = (f"~~{c['was']}~~ {c['now']}"
                                            f" (corrected in {fix['id']})")
                             text = text.replace(c["was"], mark)

@@ -350,7 +350,7 @@ def entry_page(book: Notebook, entry: dict[str, Any], entries: list[dict[str, An
         for fix in fixes.get(entry["id"], []):
             c = fix["corrects"]
             if c["field"] == key and c["was"] in text:
-                mark = f"\ue000{len(marks)}\ue001"
+                mark = chr(0xE100 + len(marks))  # one private-use character: no digit or letter to match
                 marks[mark] = (f'<del>{esc(c["was"])}</del> <ins>{esc(c["now"])}</ins>'
                                f' <a class="meta" href="{esc(fix["id"])}.html">corrected in {esc(fix["id"])}</a>')
                 text = text.replace(c["was"], mark)

@@ -91,5 +91,7 @@ By contributing, you agree that your contribution is licensed under the Apache L
 ## Releasing (maintainers)
 
 1. Move the "Unreleased" changes in `CHANGELOG.md` under the new version and date.
-2. Set the version in `pyproject.toml` and `maria/__init__.py`.
-3. Tag the commit `vX.Y.Z` and push the tag; build with `python -m build` and upload with `twine upload dist/*`.
+2. Set the version in `pyproject.toml` and `maria/__init__.py`, and merge.
+3. Tag the merged commit `vX.Y.Z` and push the tag.
+   The `release` workflow checks that the tag matches the version, runs every check, builds the wheel and source archive, and publishes them to PyPI through trusted publishing (no token is stored anywhere).
+   Publishing waits for a maintainer's approval in the `pypi` environment.

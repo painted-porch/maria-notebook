@@ -18,4 +18,6 @@ The first public release.
 - `maria store` and `maria verify --bucket` copy data to a folder, any S3-compatible bucket, or Cloudflare R2, and check the copies.
 - `maria site` and `maria serve` build a static viewer; `maria deploy` uploads it to Cloudflare.
 - Links to code at its commit on GitHub, GitLab, Codeberg and Bitbucket.
+- A Claude Code skill (`skills/maria/`) that has an agent keep the notebook as it works, with a guide to writing entries.
+- Releases are built and published to PyPI by GitHub Actions from a version tag, through PyPI trusted publishing.
 - No runtime dependencies beyond the Python standard library.

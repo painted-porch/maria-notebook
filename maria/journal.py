@@ -98,6 +98,9 @@ def section_keys(headings: list[str]) -> dict[str, str]:
 KINDS = ("experiment", "observation", "plan", "note", "correction", "label")
 #: Kinds written with ``add``.
 ADD_KINDS = ("experiment", "observation", "plan", "note")
+#: The start of a fenced code block, as Markdown (CommonMark) defines it: at most three spaces,
+#: then three or more backticks or tildes. It closes on a line of at least as many of the same.
+FENCE_OPEN = re.compile(r" {0,3}(`{3,}|~{3,})")
 #: A topic's name: lowercase words joined by hyphens, such as ``cell-culture``.
 TOPIC_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
@@ -202,12 +205,12 @@ def parse_markdown(text: str, sections: dict[str, str] | None = None) -> dict[st
 
     fence = ""
     for line in text.splitlines():
-        marker = line.strip()[:3]
-        if fence or marker in ("```", "~~~"):
+        opening = FENCE_OPEN.match(line)
+        if fence or opening:
             # Inside a fenced code block every line is text, even one that looks like a heading.
             if not fence:
-                fence = marker
-            elif line.strip().startswith(fence):
+                fence = opening.group(1) if opening else ""
+            elif re.fullmatch(rf" {{0,3}}{re.escape(fence[0])}{{{len(fence)},}}\s*", line):
                 fence = ""
             if current is None:
                 raise JournalError("text before the first section would be lost: a code block;"
@@ -233,6 +236,9 @@ def parse_markdown(text: str, sections: dict[str, str] | None = None) -> dict[st
             raise JournalError(f"text before the first section would be lost: {line.strip()!r};"
                                " put it under a '## ' heading, one of"
                                f" {list(known.values())}")
+    if fence:
+        raise JournalError(f"a code block opened with {fence} was never closed, so every section"
+                           " after it would be swallowed; close it with a matching line")
     close()
     if not fields.get("title"):
         raise JournalError("an entry needs a '# Title' line")

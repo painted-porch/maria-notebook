@@ -273,3 +273,19 @@ class TestTextOutsideSections:
         """A code block between the title and the first section would be lost."""
         with pytest.raises(journal.JournalError, match="before the first"):
             journal.parse_markdown("# T\n```\ncode\n```\n## Observations\nx\n")
+
+    def test_an_unclosed_fence_is_refused(self) -> None:
+        """A block never closed would swallow every section after it, so it is refused."""
+        with pytest.raises(journal.JournalError, match="never closed"):
+            journal.parse_markdown("# T\n## Objective\nx\n```bash\nls\n## Results\n4 of 10\n")
+
+    def test_a_longer_fence_is_not_closed_by_a_shorter_one(self) -> None:
+        """Inside a ```` block, a ```bash line is text; only ```` (or longer) closes it."""
+        body = "````\n```bash\nls\n```\n## Results\n````"
+        fields = journal.parse_markdown(f"# T\n## Observations\n{body}\n## Results\n4 of 10\n")
+        assert fields["observations"] == body and fields["results"] == "4 of 10"
+
+    def test_a_deeply_indented_marker_is_not_a_fence(self) -> None:
+        """Four or more spaces before ``` make it indented text, not the start of a block."""
+        fields = journal.parse_markdown("# T\n## Observations\n    ```\n## Results\n4 of 10\n")
+        assert fields["observations"] == "```" and fields["results"] == "4 of 10"

@@ -289,3 +289,10 @@ class TestTextOutsideSections:
         """Four or more spaces before ``` make it indented text, not the start of a block."""
         fields = journal.parse_markdown("# T\n## Observations\n    ```\n## Results\n4 of 10\n")
         assert fields["observations"] == "```" and fields["results"] == "4 of 10"
+
+    def test_inline_triple_backticks_do_not_open_a_fence(self) -> None:
+        """```x``` at the start of a line is inline code; it must not swallow later sections."""
+        draft = "# T\n## Objective\n```x``` is the command\n## Results\n4 of 10\n```bash\nls\n```\n"
+        fields = journal.parse_markdown(draft)
+        assert fields["objective"] == "```x``` is the command"
+        assert fields["results"] == "4 of 10\n```bash\nls\n```"

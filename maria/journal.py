@@ -99,8 +99,9 @@ KINDS = ("experiment", "observation", "plan", "note", "correction", "label")
 #: Kinds written with ``add``.
 ADD_KINDS = ("experiment", "observation", "plan", "note")
 #: The start of a fenced code block, as Markdown (CommonMark) defines it: at most three spaces,
-#: then three or more backticks or tildes. It closes on a line of at least as many of the same.
-FENCE_OPEN = re.compile(r" {0,3}(`{3,}|~{3,})")
+#: then three or more backticks or tildes; a backtick fence's info string has no backtick, so
+#: "```x``` is the command" is inline code. It closes on a line of at least as many of the same.
+FENCE_OPEN = re.compile(r" {0,3}(`{3,}(?![^`]*`)|~{3,})")
 #: A topic's name: lowercase words joined by hyphens, such as ``cell-culture``.
 TOPIC_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 

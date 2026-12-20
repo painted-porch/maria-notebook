@@ -803,12 +803,19 @@ class Notebook:
                         f" ~~{c['was']}~~ {c['now']}. Reason: {c['why']}"]
             for key, heading in self.sections.items():
                 if e.get(key):
+                    # Each correction marks the original words with a placeholder first, so a later
+                    # correction can never match words an earlier one put in (as the viewer does).
                     text = str(e[key])
+                    marks: dict[str, str] = {}
                     for fix in fixes.get(e["id"], []):
                         c = fix["corrects"]
-                        if c["field"] == key:
-                            text = text.replace(c["was"], f"~~{c['was']}~~ {c['now']}"
-                                                f" (corrected in {fix['id']})")
+                        if c["field"] == key and c["was"] in text:
+                            mark = f"\ue000{len(marks)}\ue001"
+                            marks[mark] = (f"~~{c['was']}~~ {c['now']}"
+                                           f" (corrected in {fix['id']})")
+                            text = text.replace(c["was"], mark)
+                    for mark, shown in marks.items():
+                        text = text.replace(mark, shown)
                     out += ["", f"### {heading}", "", text]
             if e.get("code") or e.get("no_code"):
                 out += ["", "### Code", ""] + [

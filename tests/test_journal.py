@@ -379,3 +379,13 @@ class TestCorrectionQuotes:
         nb.correct("M-0001", "observations", "52 C", "50 C", "misread", author="J")
         text = nb.render()
         assert "~~12 of 10~~ 10 of 10" in text and "~~52 C~~ 50 C" in text
+
+    def test_render_applies_each_correction_to_the_original_words_only(self, tmp_path: Path) -> None:
+        """A later correction never strikes words an earlier correction put in."""
+        nb = journal.Notebook.create(tmp_path / "nb5", owner="J", lab="L", project="P")
+        nb.add({"title": "t", "observations": "12 of 10 discs; 10 of 10 trays"}, author="J")
+        nb.correct("M-0001", "observations", "12 of 10", "10 of 10", "typo", author="J")
+        nb.correct("M-0001", "observations", "10 of 10", "9 of 10", "recount", author="J")
+        text = nb.render()
+        assert ("~~12 of 10~~ 10 of 10 (corrected in M-0002) discs;"
+                " ~~10 of 10~~ 9 of 10 (corrected in M-0003) trays") in text

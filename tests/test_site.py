@@ -224,3 +224,14 @@ class TestChainPage:
         """The short table of anchors is not buried below every link."""
         page = (built / "chain.html").read_text()
         assert page.index("<h2>Anchors</h2>") < page.index('class="chain"')
+
+
+def test_the_viewer_keeps_both_corrections_when_the_second_quotes_a_digit(
+        book: journal.Notebook, tmp_path: Path) -> None:
+    """Correcting '0' after 'n=1' keeps both marks on the entry's page, with no stray characters."""
+    book.add({"title": "t", "observations": "n=1 run, failures: 0"}, author="J")
+    book.correct("M-0001", "observations", "n=1", "n=2", "miscounted", author="J")
+    book.correct("M-0001", "observations", "0", "3", "misread", author="J")
+    page = (site.build(book, tmp_path / "out") / "M-0001.html").read_text()
+    assert "<del>n=1</del> <ins>n=2</ins>" in page and "<del>0</del> <ins>3</ins>" in page
+    assert not any(0xE000 <= ord(ch) <= 0xF8FF for ch in page)

@@ -495,3 +495,19 @@ class TestCommandLine:
         calls = self.fake_push_and_viewer(monkeypatch)
         assert cli.main(["--notebook", str(hosted.root), "publish"]) == 4
         assert calls == ["push", "viewer"] and "maria store" in capsys.readouterr().err
+
+    def test_publish_exits_5_when_neither_the_copy_nor_the_viewer_worked(
+            self, hosted: journal.Notebook, r2: FakeR2, monkeypatch: pytest.MonkeyPatch,
+            capsys: pytest.CaptureFixture[str]) -> None:
+        """Both failures are reported, by status and by the commands to run."""
+        r2.fail_puts = 99
+        monkeypatch.setattr(cli.publish, "publish", lambda book, anchor=False: {
+            "commit": "c" * 40, "committed": True, "entries": 2, "anchors": 0, "anchor": None})
+
+        def broken(book: journal.Notebook) -> dict[str, Any]:
+            raise journal.JournalError("wrangler failed")
+
+        monkeypatch.setattr(cli.deploy, "deploy", broken)
+        assert cli.main(["--notebook", str(hosted.root), "publish"]) == 5
+        err = capsys.readouterr().err
+        assert "maria store" in err and "maria deploy" in err

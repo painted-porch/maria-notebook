@@ -40,7 +40,8 @@ reads every copy back and checks it against the record.
 Exit status: 0 done, 1 the record (or, with ``--bucket``, a stored copy) does
 not verify, 2 the request was refused, 3 the record was pushed but the viewer
 was not uploaded (run ``deploy`` again), 4 the record was pushed and the viewer
-uploaded but the data was not all copied (run ``store`` again).
+uploaded but the data was not all copied (run ``store`` again), 5 the record was pushed
+but neither the viewer was uploaded nor the data all copied (run ``deploy`` and ``store``).
 """
 
 from __future__ import annotations
@@ -88,6 +89,18 @@ def _storage(book: Notebook) -> tuple[dict[str, Any], store.Storage]:
                            ' "storage": {"type": "folder", "path": "/Volumes/LabShare/notebook-data"}'
                            " to copy the raw data there")
     return config, store.open_storage(config, lambda: deploy.token(config))
+
+
+def _read_draft(path: Path) -> str:
+    """Read an entry's Markdown draft, refusing a missing or unreadable file by name."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise JournalError(f"no such draft: {path}") from None
+    except UnicodeDecodeError:
+        raise JournalError(f"{path} is not UTF-8 text; save the draft as UTF-8") from None
+    except OSError as exc:
+        raise JournalError(f"cannot read the draft {path}: {exc.strerror}") from None
 
 
 def _count(n: int, one: str, many: str | None = None) -> str:
@@ -188,7 +201,7 @@ def main(argv: list[str] | None = None) -> int:
         book = Notebook(Path(args.notebook)) if args.notebook else find_notebook(Path.cwd())
         author = getattr(args, "author", None) or book.header["owner"]
         if args.command == "add":
-            entry = book.add(parse_markdown(Path(args.file).read_text(), book.sections), author=author,
+            entry = book.add(parse_markdown(_read_draft(Path(args.file)), book.sections), author=author,
                              kind=args.kind, data=[Path(p) for p in args.data],
                              refs=args.ref, work_date=args.work_date,
                              figures=[(Path(f), c) for f, c in args.figure],
@@ -267,7 +280,7 @@ def main(argv: list[str] | None = None) -> int:
                 except JournalError as exc:
                     print(f"pushed, but the viewer was not uploaded: {exc}\n"
                           "run `maria deploy` to try the upload again", file=sys.stderr)
-                    return 3
+                    return 3 if copied else 5
                 print(f"uploaded the viewer to the Worker {up['worker']}"
                       + (f": {up['url']}" if up['url'] else " (its workers.dev address is off)"))
             if not copied:

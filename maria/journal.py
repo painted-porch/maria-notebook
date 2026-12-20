@@ -98,6 +98,13 @@ def section_keys(headings: list[str]) -> dict[str, str]:
 KINDS = ("experiment", "observation", "plan", "note", "correction", "label")
 #: Kinds written with ``add``.
 ADD_KINDS = ("experiment", "observation", "plan", "note")
+#: The start of a fenced code block, as Markdown (CommonMark) defines it: at most three spaces,
+#: then three or more backticks or tildes; a backtick fence's info string has no backtick, so
+#: "```x``` is the command" is inline code. It closes on a line of at least as many of the same.
+FENCE_OPEN = re.compile(r" {0,3}(`{3,}(?![^`]*`)|~{3,})")
+#: A heading line, as Markdown (CommonMark) defines it: at most three spaces, one to six #
+#: characters, then a space (or the end of the line). Group 1 is the #s, group 2 the text.
+HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$")
 #: A topic's name: lowercase words joined by hyphens, such as ``cell-culture``.
 TOPIC_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
@@ -187,7 +194,8 @@ def parse_markdown(text: str, sections: dict[str, str] | None = None) -> dict[st
     Raises
     ------
     JournalError
-        When there is no title, or a heading the journal does not know.
+        When there is no title, a heading the journal does not know, or
+        text between the title and the first section (it would be lost).
     """
     known = SECTIONS if sections is None else sections
     by_heading = {heading.lower(): key for key, heading in known.items()}
@@ -199,18 +207,48 @@ def parse_markdown(text: str, sections: dict[str, str] | None = None) -> dict[st
         if current is not None:
             fields[current] = "\n".join(lines).strip()
 
+    fence = ""
     for line in text.splitlines():
-        if line.startswith("# ") and "title" not in fields:
-            fields["title"] = line[2:].strip()
-        elif line.startswith("## "):
-            close()
-            heading = line[3:].strip().lower()
-            if heading not in by_heading:
-                raise JournalError(f"unknown section heading: {line[3:].strip()!r};"
+        opening = FENCE_OPEN.match(line)
+        if fence or opening:
+            # Inside a fenced code block every line is text, even one that looks like a heading.
+            if not fence:
+                fence = opening.group(1) if opening else ""
+            elif re.fullmatch(rf" {{0,3}}{re.escape(fence[0])}{{{len(fence)},}}\s*", line):
+                fence = ""
+            if current is None:
+                raise JournalError("text before the first section would be lost: a code block;"
+                                   " put it under a '## ' heading, one of"
+                                   f" {list(known.values())}")
+            lines.append(line)
+        elif (head := HEADING.match(line)) and len(head.group(1)) == 1 and current is None \
+                and "title" not in fields:
+            fields["title"] = (head.group(2) or "").strip()
+        elif head and len(head.group(1)) == 2:
+            name = (head.group(2) or "").strip()
+            if "title" not in fields:
+                raise JournalError("an entry needs a '# Title' line before its first section")
+            if name.lower() not in by_heading:
+                raise JournalError(f"unknown section heading: {name!r};"
                                    f" use one of {list(known.values())}")
-            current, lines = by_heading[heading], []
+            close()
+            key = by_heading[name.lower()]
+            if key in fields:
+                raise JournalError(f"the section {name!r} is written twice; the second would replace"
+                                   " the first, so put everything under one heading")
+            current, lines = key, []
+        elif head and (head.group(2) or "").strip().lower() in by_heading:
+            raise JournalError(f"{line.strip()!r} uses the wrong heading level for a section:"
+                               f" write it as '## {(head.group(2) or '').strip()}'")
         elif current is not None:
             lines.append(line)
+        elif line.strip():
+            raise JournalError(f"text before the first section would be lost: {line.strip()!r};"
+                               " put it under a '## ' heading, one of"
+                               f" {list(known.values())}")
+    if fence:
+        raise JournalError(f"a code block opened with {fence} was never closed, so every section"
+                           " after it would be swallowed; close it with a matching line")
     close()
     if not fields.get("title"):
         raise JournalError("an entry needs a '# Title' line")
@@ -554,13 +592,13 @@ class Notebook:
         return [code_print(p) for p in code]
 
     def _check_topics(self, entries: list[dict[str, Any]], topics: list[str],
-                      new_topics: list[str]) -> list[str]:
+                      new_topics: list[str], start_hint: str = "--new-topic") -> list[str]:
         """Refuse an unknown topic, a topic started twice, or a badly named new one; return them all."""
         known = self.known_topics(entries)
         unknown = [t for t in topics if t not in known]
         if unknown:
             raise JournalError(f"no such topic: {unknown}; the notebook's topics are {known}"
-                               " (start a new one with --new-topic)")
+                               f" (start a new one with {start_hint})")
         started = [t for t in new_topics if t in known]
         if started:
             raise JournalError(f"topic already started: {started}; name it with --topic")
@@ -610,7 +648,8 @@ class Notebook:
             missing = [i for i in ids if i not in known]
             if missing:
                 raise JournalError(f"no such entries: {missing}")
-            self._check_topics(entries, [] if new else [topic], [topic] if new else [])
+            self._check_topics(entries, [] if new else [topic], [topic] if new else [],
+                               start_hint="--new")
             held = self.topics_of(entries)
             if remove:
                 without = [i for i in ids if topic not in held[i]]
@@ -664,20 +703,42 @@ class Notebook:
         Raises
         ------
         JournalError
-            When the entry or field does not exist, or ``was`` is not in it.
+            When the entry or field does not exist, ``was`` is empty, not in it,
+            in it more than once, or overlaps words an earlier correction changed.
         """
-        found = next((e for e in self.entries() if e["id"] == target), None)
-        if found is None:
-            raise JournalError(f"no entry {target}")
-        if was not in str(found.get(field) or ""):
-            raise JournalError(f"{target}'s {field} does not contain {was!r}")
+        if not was:
+            raise JournalError("--was is empty: quote the exact words being corrected")
         if not why.strip():
             raise JournalError("a correction needs a reason")
-        return self._append({"kind": "correction", "title": f"Correction to {target}",
-                             "corrects": {"id": target, "field": field, "was": was,
-                                          "now": now, "why": why},
-                             "data": [], "refs": [target],
-                             "topics": self.topics_of()[target]}, author)
+        with self._locked():
+            entries = self.entries()
+            found = next((e for e in entries if e["id"] == target), None)
+            if found is None:
+                raise JournalError(f"no entry {target}")
+            text = str(found.get(field) or "")
+            times = text.count(was)
+            if times == 0:
+                raise JournalError(f"{target}'s {field} does not contain {was!r}")
+            if times > 1:
+                raise JournalError(f"{was!r} appears {times} times in {target}'s {field}: quote"
+                                   " enough of the surrounding words to pick out the one being"
+                                   " corrected")
+            start = text.index(was)
+            for earlier in entries:
+                c = earlier.get("corrects") or {}
+                if earlier["kind"] != "correction" or c.get("id") != target or c.get("field") != field:
+                    continue
+                spans = [(i, i + len(c["was"])) for i in range(len(text)) if text.startswith(c["was"], i)]
+                if any(a < start + len(was) and start < b for a, b in spans):
+                    raise JournalError(f"{target}'s {field} is already corrected there by"
+                                       f" {earlier['id']} ({c['was']!r} to {c['now']!r}); a second"
+                                       " correction of the same words is refused. If that"
+                                       f" correction is wrong, add a note with --ref {earlier['id']}")
+            return self._append_locked({"kind": "correction", "title": f"Correction to {target}",
+                                        "corrects": {"id": target, "field": field, "was": was,
+                                                     "now": now, "why": why},
+                                        "data": [], "refs": [target],
+                                        "topics": self.topics_of(entries)[target]}, author)
 
     def anchor(self) -> dict[str, Any]:
         """
@@ -742,12 +803,19 @@ class Notebook:
                         f" ~~{c['was']}~~ {c['now']}. Reason: {c['why']}"]
             for key, heading in self.sections.items():
                 if e.get(key):
+                    # Each correction marks the original words with a placeholder first, so a later
+                    # correction can never match words an earlier one put in (as the viewer does).
                     text = str(e[key])
+                    marks: dict[str, str] = {}
                     for fix in fixes.get(e["id"], []):
                         c = fix["corrects"]
-                        if c["field"] == key:
-                            text = text.replace(c["was"], f"~~{c['was']}~~ {c['now']}"
-                                                f" (corrected in {fix['id']})")
+                        if c["field"] == key and c["was"] in text:
+                            mark = chr(0xE100 + len(marks))  # one private-use character: no digit or letter to match
+                            marks[mark] = (f"~~{c['was']}~~ {c['now']}"
+                                           f" (corrected in {fix['id']})")
+                            text = text.replace(c["was"], mark)
+                    for mark, shown in marks.items():
+                        text = text.replace(mark, shown)
                     out += ["", f"### {heading}", "", text]
             if e.get("code") or e.get("no_code"):
                 out += ["", "### Code", ""] + [

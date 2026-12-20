@@ -231,3 +231,171 @@ class TestAnchor:
         forged.add({"title": "one", "observations": "nicer"}, author="L")
         book.entries_path.write_text(forged.entries_path.read_text())
         assert any("anchor" in p for p in book.verify())
+
+
+class TestTextOutsideSections:
+    """Text an entry file holds outside any known section is refused, never silently dropped."""
+
+    def test_text_before_the_first_section_is_refused(self) -> None:
+        """A line between the title and the first section would be lost, so it is refused."""
+        with pytest.raises(journal.JournalError, match="before the first"):
+            journal.parse_markdown("# T\nA stray sentence.\n\n## Observations\nx\n")
+
+    def test_a_smaller_heading_before_any_section_is_refused(self) -> None:
+        """`### Objective` (as `maria render` prints) is not a section heading; refuse it."""
+        with pytest.raises(journal.JournalError, match="## "):
+            journal.parse_markdown("# T\n### Objective\nfind x\n")
+
+    def test_blank_lines_and_sub_headings_inside_a_section_are_kept(self) -> None:
+        """Blank lines are fine anywhere, and a `###` line inside a section is part of it."""
+        fields = journal.parse_markdown("# T\n\n\n## Observations\n### Tray 1\n4 of 10\n")
+        assert fields["observations"] == "### Tray 1\n4 of 10"
+
+    def test_a_section_name_at_the_wrong_level_is_refused(self) -> None:
+        """`### Results` after a real section would fold Results into it; refuse it."""
+        with pytest.raises(journal.JournalError, match="## Results"):
+            journal.parse_markdown("# T\n## Objective\nfind x\n### Results\n4 of 10\n")
+
+    def test_heading_lines_inside_a_fenced_block_are_body_text(self) -> None:
+        """A script's comments in a code block (`# Results`, `## Results`) stay in its section."""
+        script = "```python\n# Results\n## Results\n### Results\nprint(1)\n```"
+        fields = journal.parse_markdown(f"# T\n## Materials and methods\nRan:\n{script}\nThen stopped.\n"
+                                        "## Results\n4 of 10\n")
+        assert fields["materials_methods"] == f"Ran:\n{script}\nThen stopped."
+        assert fields["results"] == "4 of 10"
+
+    def test_a_tilde_fence_is_a_fence_too(self) -> None:
+        """Markdown also fences code with ~~~."""
+        fields = journal.parse_markdown("# T\n## Observations\n~~~\n## Results\n~~~\n")
+        assert fields == {"title": "T", "observations": "~~~\n## Results\n~~~"}
+
+    def test_a_fence_before_the_first_section_is_still_refused(self) -> None:
+        """A code block between the title and the first section would be lost."""
+        with pytest.raises(journal.JournalError, match="before the first"):
+            journal.parse_markdown("# T\n```\ncode\n```\n## Observations\nx\n")
+
+    def test_an_unclosed_fence_is_refused(self) -> None:
+        """A block never closed would swallow every section after it, so it is refused."""
+        with pytest.raises(journal.JournalError, match="never closed"):
+            journal.parse_markdown("# T\n## Objective\nx\n```bash\nls\n## Results\n4 of 10\n")
+
+    def test_a_longer_fence_is_not_closed_by_a_shorter_one(self) -> None:
+        """Inside a ```` block, a ```bash line is text; only ```` (or longer) closes it."""
+        body = "````\n```bash\nls\n```\n## Results\n````"
+        fields = journal.parse_markdown(f"# T\n## Observations\n{body}\n## Results\n4 of 10\n")
+        assert fields["observations"] == body and fields["results"] == "4 of 10"
+
+    def test_a_deeply_indented_marker_is_not_a_fence(self) -> None:
+        """Four or more spaces before ``` make it indented text, not the start of a block."""
+        fields = journal.parse_markdown("# T\n## Observations\n    ```\n## Results\n4 of 10\n")
+        assert fields["observations"] == "```" and fields["results"] == "4 of 10"
+
+    def test_inline_triple_backticks_do_not_open_a_fence(self) -> None:
+        """```x``` at the start of a line is inline code; it must not swallow later sections."""
+        draft = "# T\n## Objective\n```x``` is the command\n## Results\n4 of 10\n```bash\nls\n```\n"
+        fields = journal.parse_markdown(draft)
+        assert fields["objective"] == "```x``` is the command"
+        assert fields["results"] == "4 of 10\n```bash\nls\n```"
+
+    def test_a_section_written_twice_is_refused(self) -> None:
+        """A second '## Results' would overwrite the first, so it is refused."""
+        with pytest.raises(journal.JournalError, match="twice"):
+            journal.parse_markdown("# T\n## Results\nfirst 4 of 10\n## Observations\no\n"
+                                   "## Results\nsecond 6 of 10\n")
+
+    def test_an_indented_heading_is_a_heading(self) -> None:
+        """Up to three spaces may precede a heading, as Markdown allows."""
+        fields = journal.parse_markdown("# T\n## Observations\no\n   ## Results\n4 of 10\n")
+        assert fields["observations"] == "o" and fields["results"] == "4 of 10"
+
+    def test_an_indented_section_name_at_the_wrong_level_is_refused(self) -> None:
+        """The heading-level rule sees through up to three spaces too."""
+        with pytest.raises(journal.JournalError, match="## Results"):
+            journal.parse_markdown("# T\n## Objective\nx\n  ### Results\n4 of 10\n")
+
+    def test_the_title_must_come_before_the_first_section(self) -> None:
+        """A '# ' line inside a section is not taken as the title of a draft that lacks one."""
+        with pytest.raises(journal.JournalError, match="Title"):
+            journal.parse_markdown("## Objective\nx\n# Notes from Tuesday\ny\n")
+
+    @pytest.mark.parametrize("draft", ["# T\n## Objective\nx\n##\ny\n", "#\n## Objective\nx\n"])
+    def test_an_empty_heading_is_refused_not_a_crash(self, draft: str) -> None:
+        """A bare '##' or '#' line is refused with a message, never an exception."""
+        with pytest.raises(journal.JournalError):
+            journal.parse_markdown(draft)
+
+    def test_a_bare_hash_inside_a_section_is_text(self) -> None:
+        """A lone '#' after the title is not a section, so it stays in the section's text."""
+        assert journal.parse_markdown("# T\n## Objective\nx\n#\ny\n")["objective"] == "x\n#\ny"
+
+
+class TestCorrectionQuotes:
+    """A correction must quote words that pick out exactly one place in the field."""
+
+    @pytest.fixture
+    def nb(self, tmp_path: Path) -> journal.Notebook:
+        book = journal.Notebook.create(tmp_path / "nb", owner="J", lab="L", project="P")
+        book.add({"title": "t", "observations": "4 of 10 then 4 of 10 again"}, author="J")
+        return book
+
+    def test_an_empty_was_is_refused(self, nb: journal.Notebook) -> None:
+        """Empty words match everywhere, which would garble the entry's page for good."""
+        with pytest.raises(journal.JournalError, match="empty"):
+            nb.correct("M-0001", "observations", "", "x", "why", author="J")
+        assert len(nb.entries()) == 1
+
+    def test_words_found_twice_are_refused(self, nb: journal.Notebook) -> None:
+        """Ambiguous words would strike every copy; quote enough to pick one."""
+        with pytest.raises(journal.JournalError, match="2 times"):
+            nb.correct("M-0001", "observations", "4 of 10", "5 of 10", "why", author="J")
+
+    def test_words_found_once_are_corrected(self, nb: journal.Notebook) -> None:
+        """Quoting enough to be unique works."""
+        nb.correct("M-0001", "observations", "4 of 10 again", "5 of 10 again", "why", author="J")
+        assert "~~4 of 10 again~~ 5 of 10 again" in nb.render()
+
+    def test_the_same_correction_twice_is_refused(self, tmp_path: Path) -> None:
+        """A repeated correction would nest strikethroughs for good; the second is refused."""
+        nb = journal.Notebook.create(tmp_path / "nb2", owner="J", lab="L", project="P")
+        nb.add({"title": "t", "observations": "12 of 10 discs rose"}, author="J")
+        nb.correct("M-0001", "observations", "12 of 10", "10 of 10", "typo", author="J")
+        with pytest.raises(journal.JournalError, match="M-0002"):
+            nb.correct("M-0001", "observations", "12 of 10", "10 of 10", "typo", author="J")
+        assert len(nb.entries()) == 2
+
+    def test_a_correction_overlapping_an_earlier_one_is_refused(self, tmp_path: Path) -> None:
+        """Words that overlap words already corrected are refused too."""
+        nb = journal.Notebook.create(tmp_path / "nb3", owner="J", lab="L", project="P")
+        nb.add({"title": "t", "observations": "12 of 10 discs rose"}, author="J")
+        nb.correct("M-0001", "observations", "12 of 10", "10 of 10", "typo", author="J")
+        with pytest.raises(journal.JournalError, match="already corrected"):
+            nb.correct("M-0001", "observations", "of 10 discs", "of 10 disks", "spelling", author="J")
+
+    def test_separate_words_in_the_same_field_can_each_be_corrected(self, tmp_path: Path) -> None:
+        """Two corrections to different, non-overlapping words both stand."""
+        nb = journal.Notebook.create(tmp_path / "nb4", owner="J", lab="L", project="P")
+        nb.add({"title": "t", "observations": "12 of 10 discs rose at 52 C"}, author="J")
+        nb.correct("M-0001", "observations", "12 of 10", "10 of 10", "typo", author="J")
+        nb.correct("M-0001", "observations", "52 C", "50 C", "misread", author="J")
+        text = nb.render()
+        assert "~~12 of 10~~ 10 of 10" in text and "~~52 C~~ 50 C" in text
+
+    def test_render_applies_each_correction_to_the_original_words_only(self, tmp_path: Path) -> None:
+        """A later correction never strikes words an earlier correction put in."""
+        nb = journal.Notebook.create(tmp_path / "nb5", owner="J", lab="L", project="P")
+        nb.add({"title": "t", "observations": "12 of 10 discs; 10 of 10 trays"}, author="J")
+        nb.correct("M-0001", "observations", "12 of 10", "10 of 10", "typo", author="J")
+        nb.correct("M-0001", "observations", "10 of 10", "9 of 10", "recount", author="J")
+        text = nb.render()
+        assert ("~~12 of 10~~ 10 of 10 (corrected in M-0002) discs;"
+                " ~~10 of 10~~ 9 of 10 (corrected in M-0003) trays") in text
+
+    def test_a_correction_of_a_digit_does_not_break_an_earlier_one(self, tmp_path: Path) -> None:
+        """Placeholders hold no digits, so correcting '0' cannot reach into an earlier mark."""
+        nb = journal.Notebook.create(tmp_path / "nb6", owner="J", lab="L", project="P")
+        nb.add({"title": "t", "observations": "n=1 run, failures: 0"}, author="J")
+        nb.correct("M-0001", "observations", "n=1", "n=2", "miscounted", author="J")
+        nb.correct("M-0001", "observations", "0", "3", "misread", author="J")
+        text = nb.render()
+        assert "~~n=1~~ n=2 (corrected in M-0002) run, failures: ~~0~~ 3 (corrected in M-0003)" in text
+        assert not any(0xE000 <= ord(ch) <= 0xF8FF for ch in text)

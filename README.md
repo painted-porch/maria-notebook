@@ -77,6 +77,7 @@ maria correct M-0001 --field observations --was "3 of 10" --now "4 of 10" --why 
 - **Publishing with outside timestamps.** `maria publish` commits the record and pushes it to any git host, whose history shows when each entry left your machine.
 - **A copy of your data off your machine.** On a shared drive, a synced folder, or any S3-compatible bucket (AWS S3, Cloudflare R2, Backblaze B2, MinIO). See [Storage](docs/storage.md).
 - **A viewer.** Static web pages with the contents, a page per entry and per topic, figures shown as they should be (pictures, films, interactive plots), and corrections in place. See [The viewer](docs/viewer.md).
+- **A skill for AI agents.** A ready-made [Claude Code skill](skills/maria/SKILL.md) has your agent record each plan, approval and run as it happens. See [AI agents](docs/agents.md).
 - **No dependencies.** Maria uses only the Python standard library.
 
 ## Documentation
@@ -89,7 +90,7 @@ maria correct M-0001 --field observations --was "3 of 10" --now "4 of 10" --why 
 | [Publishing with git](docs/publishing.md) | Pushing the record to GitHub, GitLab or any git host. |
 | [Storage](docs/storage.md) | Copying data to a folder or an S3-compatible bucket, and checking the copies. |
 | [The viewer](docs/viewer.md) | Building, serving and hosting the web pages. |
-| [AI agents](docs/agents.md) | Having agents such as Claude Code or Codex keep the notebook as they work. |
+| [AI agents](docs/agents.md) | Having agents such as Claude Code or Codex keep the notebook as they work, with the ready-made [Maria skill](skills/maria/SKILL.md). |
 | [Command reference](docs/commands.md) | Every command, option and exit status. |
 | [File format](docs/file-format.md) | The files a notebook is made of, for anyone writing tools around them. |
 

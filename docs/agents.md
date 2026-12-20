@@ -12,9 +12,33 @@ The hash chain then makes the agent's record as trustworthy as a careful person'
 - **Several agents can share one notebook.** Writers take turns through a lock file (`.maria.lock`), so two agents adding entries at the same moment cannot fork the chain.
 - **The record is contemporaneous by construction.** The time stamp is the tool's, not the writer's.
 
-## Instructions to give an agent
+## The Maria skill for Claude Code
 
-Agents follow written instructions: a `CLAUDE.md` or `AGENTS.md` file in the project, a skill, or a system prompt.
+The repository ships a ready-made skill in [`skills/maria/`](../skills/maria/): `SKILL.md` tells the agent when to write an entry and how, and `WRITING.md` is a short guide to writing a good one.
+Claude Code loads it whenever an experiment is planned, run, changed or finished, or when you say "record this", and you can call it yourself with `/maria`.
+
+Install it for every project on your machine:
+
+```bash
+mkdir -p ~/.claude/skills/maria
+for f in SKILL.md WRITING.md; do
+  curl -fsSL "https://raw.githubusercontent.com/painted-porch/maria-notebook/main/skills/maria/$f" -o ~/.claude/skills/maria/$f
+done
+```
+
+Or for one project only, put the same two files in that project's `.claude/skills/maria/`.
+Then tell the agent which notebook to keep, in the project's `CLAUDE.md`:
+
+```markdown
+Keep the lab notebook at ~/notebooks/catalase with the maria skill.
+```
+
+The skill finds the notebook, reads its sections and topics, writes each entry as a draft, adds it with its data and code, and publishes it.
+Edit your copy freely: the topics you care about, what your lab must record for a paid run, or a house style for entries.
+
+## Instructions for other agents
+
+Agents that do not read skills follow written instructions: an `AGENTS.md` file in the project, or a system prompt.
 The text below is a starting point; adapt the notebook path, the topics and the rules to your work.
 
 ```markdown

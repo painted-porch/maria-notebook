@@ -12,6 +12,7 @@ Run `maria <command> --help` for the same information in the terminal.
 | 2 | The request was refused; the message says why and what to do. |
 | 3 | `publish`: the record was pushed, but the viewer was not uploaded. Run `maria deploy`. |
 | 4 | `publish`: the record was pushed (and the viewer uploaded), but not every data file was copied. Run `maria store`. |
+| 5 | `publish`: the record was pushed, but neither was the viewer uploaded nor every data file copied. Run `maria deploy` and `maria store`. |
 
 ## Starting
 

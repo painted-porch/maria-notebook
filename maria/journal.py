@@ -210,6 +210,10 @@ def parse_markdown(text: str, sections: dict[str, str] | None = None) -> dict[st
                 raise JournalError(f"unknown section heading: {line[3:].strip()!r};"
                                    f" use one of {list(known.values())}")
             current, lines = by_heading[heading], []
+        elif (line.startswith("#") and line.lstrip("#").startswith(" ")
+              and line.lstrip("#").strip().lower() in by_heading):
+            raise JournalError(f"{line.strip()!r} uses the wrong heading level for a section:"
+                               f" write it as '## {line.lstrip('#').strip()}'")
         elif current is not None:
             lines.append(line)
         elif line.strip():

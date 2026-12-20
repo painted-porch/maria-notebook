@@ -28,7 +28,7 @@ Documentation: https://github.com/painted-porch/maria-notebook/tree/main/docs
 Then name the notebook in every command, as `maria --notebook <folder> <command> ...`, unless the current folder is the notebook itself.
 Without `--notebook`, Maria uses the notebook in the current folder or the nearest folder above it, which may be the wrong one or none.
 Give the draft and every `--data`, `--code` and `--figure` path as an absolute path, so each points at the right file from any folder.
-The examples below leave `--notebook <folder>` out for brevity.
+The examples below leave `--notebook <folder>` out for brevity; every path in them stands for an absolute path.
 
 Run `maria verify` before the first entry of a session.
 If it fails, stop and tell the user; do not add anything on top of a broken record (Maria refuses anyway).
@@ -48,14 +48,14 @@ Never wait to tidy up first: a notebook's value is that it is written as the wor
 
 ## How to write an entry
 
-1. Learn the notebook's sections and topics: `cat notebook.json` (a `sections` key lists the notebook's own headings; without one, the standard sections are Objective, Materials and methods, Deviations, Observations, Results, Conclusion and Next steps), `maria topics`, and `maria toc` for the latest entries.
+1. Learn the notebook's sections and topics: `cat <folder>/notebook.json` (a `sections` key lists the notebook's own headings; without one, the standard sections are Objective, Materials and methods, Deviations, Observations, Results, Conclusion and Next steps), `maria topics`, and `maria toc` for the latest entries.
 2. Write the entry as Markdown in the notebook's `drafts/` folder: a `# Title` line, then each section under a `## ` heading (two hashes) with the notebook's exact wording.
-   Put nothing between the title and the first section, and do not copy the `###` headings that `maria render` prints: Maria refuses a draft with text outside its sections.
+   Put nothing between the title and the first section, and never write a section's name under `###` (as `maria render` prints them): Maria refuses text before the first section and a section name at the wrong heading level.
    Follow `WRITING.md` beside this file.
 3. Add it:
 
 ```bash
-maria add drafts/<file>.md --kind experiment --topic <topic> --ref <ids it builds on> \
+maria add /abs/path/to/notebook/drafts/<file>.md --kind experiment --topic <topic> --ref <ids it builds on> \
   --data <raw data files> --code <the committed script or folder that made them> \
   --figure <picture or plot> "<caption a stranger can read>"
 ```

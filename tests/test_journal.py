@@ -250,3 +250,8 @@ class TestTextOutsideSections:
         """Blank lines are fine anywhere, and a `###` line inside a section is part of it."""
         fields = journal.parse_markdown("# T\n\n\n## Observations\n### Tray 1\n4 of 10\n")
         assert fields["observations"] == "### Tray 1\n4 of 10"
+
+    def test_a_section_name_at_the_wrong_level_is_refused(self) -> None:
+        """`### Results` after a real section would fold Results into it; refuse it."""
+        with pytest.raises(journal.JournalError, match="## Results"):
+            journal.parse_markdown("# T\n## Objective\nfind x\n### Results\n4 of 10\n")

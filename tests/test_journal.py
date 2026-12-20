@@ -255,3 +255,21 @@ class TestTextOutsideSections:
         """`### Results` after a real section would fold Results into it; refuse it."""
         with pytest.raises(journal.JournalError, match="## Results"):
             journal.parse_markdown("# T\n## Objective\nfind x\n### Results\n4 of 10\n")
+
+    def test_heading_lines_inside_a_fenced_block_are_body_text(self) -> None:
+        """A script's comments in a code block (`# Results`, `## Results`) stay in its section."""
+        script = "```python\n# Results\n## Results\n### Results\nprint(1)\n```"
+        fields = journal.parse_markdown(f"# T\n## Materials and methods\nRan:\n{script}\nThen stopped.\n"
+                                        "## Results\n4 of 10\n")
+        assert fields["materials_methods"] == f"Ran:\n{script}\nThen stopped."
+        assert fields["results"] == "4 of 10"
+
+    def test_a_tilde_fence_is_a_fence_too(self) -> None:
+        """Markdown also fences code with ~~~."""
+        fields = journal.parse_markdown("# T\n## Observations\n~~~\n## Results\n~~~\n")
+        assert fields == {"title": "T", "observations": "~~~\n## Results\n~~~"}
+
+    def test_a_fence_before_the_first_section_is_still_refused(self) -> None:
+        """A code block between the title and the first section would be lost."""
+        with pytest.raises(journal.JournalError, match="before the first"):
+            journal.parse_markdown("# T\n```\ncode\n```\n## Observations\nx\n")

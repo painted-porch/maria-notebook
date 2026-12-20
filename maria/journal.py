@@ -200,8 +200,21 @@ def parse_markdown(text: str, sections: dict[str, str] | None = None) -> dict[st
         if current is not None:
             fields[current] = "\n".join(lines).strip()
 
+    fence = ""
     for line in text.splitlines():
-        if line.startswith("# ") and "title" not in fields:
+        marker = line.strip()[:3]
+        if fence or marker in ("```", "~~~"):
+            # Inside a fenced code block every line is text, even one that looks like a heading.
+            if not fence:
+                fence = marker
+            elif line.strip().startswith(fence):
+                fence = ""
+            if current is None:
+                raise JournalError("text before the first section would be lost: a code block;"
+                                   " put it under a '## ' heading, one of"
+                                   f" {list(known.values())}")
+            lines.append(line)
+        elif line.startswith("# ") and "title" not in fields:
             fields["title"] = line[2:].strip()
         elif line.startswith("## "):
             close()

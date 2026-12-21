@@ -118,7 +118,7 @@ def events(book: Notebook, topic: str) -> list[dict[str, Any]]:
     """Return a topic's claims log, oldest first, refusing a log that does not check out."""
     found, problems = read_log(log_path(book, topic), topic)
     if problems:
-        raise JournalError(f"{FOLDER}/{topic}.jsonl does not verify ({problems[0]}); run maria verify")
+        raise JournalError(f"the claims log does not verify ({problems[0]}); run maria verify")
     return found
 
 
@@ -562,10 +562,14 @@ def verify(book: Notebook) -> list[str]:
     return problems
 
 
-def as_json(book: Notebook, topic: str, include_retired: bool = False) -> dict[str, Any]:
+def as_json(book: Notebook, topic: str, include_retired: bool = False,
+            only_stale: bool = False) -> dict[str, Any]:
     """Return a topic's claims for other tools: presentations, study pages and shorts."""
     state = current(book, topic)
+    newer = stale(book, topic)
     return {"topic": topic, "notebook": book.header.get("project"),
             "claims": {cid: {k: v for k, v in c.items() if k != "events"}
-                       for cid, c in state.items() if include_retired or c["status"] != "retired"},
-            "stale": stale(book, topic)}
+                       for cid, c in state.items()
+                       if (include_retired or c["status"] != "retired")
+                       and (not only_stale or cid in newer)},
+            "stale": newer}

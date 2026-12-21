@@ -143,8 +143,8 @@ def _claims(book: Notebook, args: argparse.Namespace) -> None:
     if args.topic not in book.known_topics():
         raise JournalError(f"no such topic: {args.topic!r}; the notebook's topics are {book.known_topics()}")
     if args.json:
-        print(json.dumps(claims.as_json(book, args.topic, include_retired=args.all), indent=1,
-                         ensure_ascii=False))
+        print(json.dumps(claims.as_json(book, args.topic, include_retired=args.all,
+                                        only_stale=args.stale), indent=1, ensure_ascii=False))
         return
     state = claims.current(book, args.topic)
     stale = claims.stale(book, args.topic)

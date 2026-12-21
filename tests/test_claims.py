@@ -500,3 +500,13 @@ class TestHardening:
         assert book.verify()
         assert cli.main(["--notebook", str(book.root), "claims", topic]) == 2
         assert "does not verify" in capsys.readouterr().err
+
+    def test_stale_json_holds_only_stale_claims(self, book: journal.Notebook,
+                                                capsys: pytest.CaptureFixture[str]) -> None:
+        """``--stale --json`` gives tools exactly the claims newer entries may change."""
+        claims.add(book, "kinetics", "a", strength="may", supporting=["M-0002"], author="A")
+        book.add({"title": "Run at 45 C", "results": "r"}, author="J", topics=["kinetics"])
+        claims.add(book, "kinetics", "b", strength="may", supporting=["M-0003"], author="A")
+        capsys.readouterr()
+        assert cli.main(["--notebook", str(book.root), "claims", "kinetics", "--stale", "--json"]) == 0
+        assert set(json.loads(capsys.readouterr().out)["claims"]) == {"C1"}

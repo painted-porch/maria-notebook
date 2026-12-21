@@ -103,7 +103,7 @@ The first entry's `prev_hash` is 64 zeros; every later entry's `prev_hash` is th
 `kind` is `claim` or `background` (a background fact has `source` in place of `strength`, `for` and `against`).
 `topic` must match the file's name.
 `entries` is how many notebook entries existed when the line was written, which is how staleness is found.
-Replayed in order, every line must be allowed: claims are added with the next free ID, an adoption names a draft, a review an adopted claim that has not been reviewed since its last change, and nothing changes a retired claim.
+Replayed in order, every line must be allowed: claims are added with the next free ID, an adoption names a draft, a review names an adopted claim (a claim may be reviewed again), and nothing changes a retired claim.
 `hash` is computed exactly as an entry's is (see above), and the first line's `prev_hash` is 64 zeros.
 
 ## Data copies in storage

@@ -280,7 +280,8 @@ def build_parser() -> argparse.ArgumentParser:
     c_rev.add_argument("--text")
     c_rev.add_argument("--strength", help=", ".join(claims.STRENGTHS))
     c_rev.add_argument("--for", dest="supporting", nargs="+", metavar="ID")
-    c_rev.add_argument("--against", nargs="+", metavar="ID")
+    c_rev.add_argument("--against", nargs="*", metavar="ID",
+                       help="the entries against it; give none to clear the list")
     c_rev.add_argument("--source")
     c_rev.add_argument("--role", help=", ".join(claims.ROLES))
     c_rev.add_argument("--doubt")

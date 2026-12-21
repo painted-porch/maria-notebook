@@ -423,3 +423,80 @@ class TestHardening:
         with pytest.raises(journal.JournalError, match="C9"):
             claims._write(book, "kinetics", lambda state: {"action": "adopt", "claim": "C9", "author": "X"})
         assert not (book.root / "claims" / "kinetics.jsonl").exists()
+
+    def test_a_reviewed_claim_can_be_reviewed_again(self, book: journal.Notebook) -> None:
+        """After new evidence, a person can confirm a claim still stands without changing it."""
+        claims.add(book, "kinetics", "a", strength="may", supporting=["M-0002"], author="A")
+        claims.adopt(book, "kinetics", "C1", author="A")
+        claims.review(book, "kinetics", "C1", author="Jane Doe")
+        book.add({"title": "Run at 45 C", "results": "r"}, author="J", topics=["kinetics"])
+        assert "C1" in claims.stale(book, "kinetics")
+        claims.review(book, "kinetics", "C1", author="Jane Doe", note="still stands after M-0005")
+        assert claims.stale(book, "kinetics") == {}
+
+    def test_against_can_be_cleared(self, book: journal.Notebook) -> None:
+        """``--against`` with no IDs empties the list of opposing entries."""
+        claims.add(book, "kinetics", "a", strength="may", supporting=["M-0002"], against=["M-0003"],
+                   author="A")
+        assert cli.main(["--notebook", str(book.root), "claim", "revise", "kinetics", "C1",
+                         "--against", "--why", "M-0003 was cited by mistake"]) == 0
+        assert claims.current(book, "kinetics")["C1"]["against"] == []
+
+    def test_evidence_is_checked_under_the_lock(self, book: journal.Notebook,
+                                                monkeypatch: pytest.MonkeyPatch) -> None:
+        """A label removed between the first look and the write is seen, and the claim refused."""
+        real = claims._write
+
+        def label_off_then_write(nb: journal.Notebook, topic: str, make: object) -> object:
+            nb.label("kinetics", ["M-0003"], author="J", remove=True)
+            return real(nb, topic, make)  # type: ignore[arg-type]
+
+        book.label("kinetics", ["M-0004"], author="J")
+        monkeypatch.setattr(claims, "_write", label_off_then_write)
+        with pytest.raises(journal.JournalError, match="M-0003"):
+            claims.add(book, "kinetics", "a", strength="may", supporting=["M-0003"], author="A")
+
+    def test_a_hidden_log_is_reported_and_never_published(self, book: journal.Notebook,
+                                                          tmp_path: Path) -> None:
+        """claims/.x.jsonl is not a topic's log: verify reports it, so publish refuses until it goes."""
+        remote = tmp_path / "remote.git"
+        subprocess.run(["git", "init", "--quiet", "--bare", str(remote)], check=True)
+        for args in (["init", "--quiet", "-b", "main"], ["config", "user.name", "T"],
+                     ["config", "user.email", "t@example.invalid"], ["remote", "add", "origin", str(remote)]):
+            subprocess.run(["git", "-C", str(book.root), *args], check=True)
+        claims.add(book, "kinetics", "a", strength="may", supporting=["M-0002"], author="A")
+        (book.root / "claims" / ".x.jsonl").write_text("not json\n")
+        assert any(".x.jsonl" in p for p in book.verify())
+        with pytest.raises(journal.JournalError, match="not a claims log"):
+            publish.publish(book)
+        (book.root / "claims" / ".x.jsonl").unlink()
+        publish.publish(book)
+        pushed = subprocess.run(["git", "-C", str(remote), "ls-tree", "-r", "--name-only", "main"],
+                                capture_output=True, text=True, check=True).stdout.split()
+        assert "claims/kinetics.jsonl" in pushed and "claims/.x.jsonl" not in pushed
+
+    @pytest.mark.parametrize("damage", ["garbage", "renamed", "entries"])
+    def test_the_listing_refuses_a_log_that_does_not_verify(self, book: journal.Notebook, damage: str,
+                                                            capsys: pytest.CaptureFixture[str]) -> None:
+        """A broken, renamed or malformed log is refused by maria claims, never shown as sound."""
+        claims.add(book, "kinetics", "a", strength="may", supporting=["M-0002"], author="A")
+        claims.retire(book, "kinetics", "C1", author="A", why="w")
+        path = book.root / "claims" / "kinetics.jsonl"
+        topic = "kinetics"
+        if damage == "garbage":
+            lines = path.read_text().splitlines()
+            path.write_text(lines[0] + "\ngarbage\n")
+        elif damage == "renamed":
+            path.rename(book.root / "claims" / "imaging.jsonl")
+            topic = "imaging"
+        else:
+            forge(book, "kinetics", {"action": "add", "kind": "background", "claim": "B1",
+                                     "author": "X", "text": "t", "source": "s"})
+            lines = path.read_text().splitlines()
+            last = json.loads(lines[-1])
+            last["entries"] = "x"
+            last["hash"] = journal.entry_hash(last)
+            path.write_text("\n".join([*lines[:-1], json.dumps(last)]) + "\n")
+        assert book.verify()
+        assert cli.main(["--notebook", str(book.root), "claims", topic]) == 2
+        assert "does not verify" in capsys.readouterr().err

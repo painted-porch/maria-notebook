@@ -72,6 +72,7 @@ With `--background` and `--source CITATION` instead of `--strength` and `--for`,
 ### `maria claim revise TOPIC ID --why REASON [--text ...] [--strength ...] [--for ...] [--against ...] [--source ...] [--role ...] [--doubt ...] [--wording ...]`
 
 Changes a claim; the old version stays in the log and any review is cleared.
+`--against` with no IDs clears the list of opposing entries.
 
 ### `maria claim adopt TOPIC ID`, `maria claim review TOPIC ID [--note TEXT]`, `maria claim retire TOPIC ID --why REASON`
 

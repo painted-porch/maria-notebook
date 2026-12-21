@@ -30,7 +30,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from maria.journal import GENESIS, JournalError, Notebook, _now, entry_hash
+from maria.journal import GENESIS, TOPIC_NAME, JournalError, Notebook, _now, entry_hash
 
 #: How strongly the entries support a claim, from weakest to strongest.
 STRENGTHS = ("may", "consistent-with", "suggests", "indicates", "strongly-indicates", "confirms",
@@ -51,19 +51,74 @@ def log_path(book: Notebook, topic: str) -> Path:
     return book.root / FOLDER / f"{topic}.jsonl"
 
 
-def events(book: Notebook, topic: str) -> list[dict[str, Any]]:
-    """Return a topic's claims log, oldest first (lines that are not JSON objects are skipped)."""
-    path = log_path(book, topic)
+def is_log(path: Path) -> bool:
+    """True when ``path`` is a claims log Maria checks and publishes: ``<topic>.jsonl``."""
+    return path.is_file() and path.suffix == ".jsonl" and bool(TOPIC_NAME.fullmatch(path.stem))
+
+
+def read_log(path: Path, topic: str, known: set[str] | None = None) -> tuple[list[dict[str, Any]], list[str]]:
+    """
+    Read one claims log and check its lines: JSON objects, numbered, chained, hashed, on topic.
+
+    Parameters
+    ----------
+    path : Path
+        The log.
+    topic : str
+        The topic it must belong to.
+    known : set[str] | None
+        The notebook's entry IDs; when given, every cited entry must be one of them.
+
+    Returns
+    -------
+    tuple
+        The events read (up to the first line that is not a JSON object), and one sentence
+        per problem, naming the line.
+    """
+    name = f"{FOLDER}/{path.name}"
     if not path.is_file():
-        return []
-    found = []
-    for line in path.read_text().splitlines():
+        return [], []
+    found: list[dict[str, Any]] = []
+    problems: list[str] = []
+    previous = GENESIS
+    for n, line in enumerate(path.read_text().splitlines(), start=1):
         try:
             event = json.loads(line)
         except json.JSONDecodeError:
-            continue
-        if isinstance(event, dict):
-            found.append(event)
+            problems.append(f"{name}: line {n} is not JSON")
+            break
+        if not isinstance(event, dict):
+            problems.append(f"{name}: line {n} is not a JSON object")
+            break
+        if event.get("seq") != n:
+            problems.append(f"{name}: numbering broken at line {n}")
+        if event.get("prev_hash") != previous:
+            problems.append(f"{name}: line {n} does not follow the line before it (chain broken)")
+        if entry_hash(event) != event.get("hash"):
+            problems.append(f"{name}: line {n} does not match its hash (changed after writing)")
+        if event.get("topic") != topic:
+            problems.append(f"{name}: line {n} belongs to the topic {event.get('topic')!r}")
+        if not isinstance(event.get("entries"), int) or isinstance(event.get("entries"), bool) \
+                or event["entries"] < 0:
+            problems.append(f"{name}: line {n} has no valid entry count")
+        if known is not None:
+            raw = event.get("changes")
+            changes: dict[str, Any] = raw if isinstance(raw, dict) else {}
+            for field in ("for", "against"):
+                for value in (event.get(field), changes.get(field)):
+                    for eid in value if isinstance(value, list) else []:
+                        if eid not in known:
+                            problems.append(f"{name}: line {n} cites {eid}, which is not in the notebook")
+        previous = str(event.get("hash"))
+        found.append(event)
+    return found, problems
+
+
+def events(book: Notebook, topic: str) -> list[dict[str, Any]]:
+    """Return a topic's claims log, oldest first, refusing a log that does not check out."""
+    found, problems = read_log(log_path(book, topic), topic)
+    if problems:
+        raise JournalError(f"{FOLDER}/{topic}.jsonl does not verify ({problems[0]}); run maria verify")
     return found
 
 
@@ -156,8 +211,6 @@ def _apply(state: dict[str, dict[str, Any]], event: dict[str, Any]) -> str | Non
     elif action == "review":
         if claim["status"] != "adopted":
             return f"reviews {cid}, which is not adopted"
-        if claim["reviewed_by"]:
-            return f"reviews {cid} a second time with no change in between"
         claim["reviewed_by"], claim["review_note"] = event.get("author"), event.get("note")
         claim["seen"] = event.get("entries", claim["seen"])
     else:
@@ -317,10 +370,10 @@ def add(book: Notebook, topic: str, text: str, strength: str, supporting: list[s
     _check_fields(strength, role)
     if not supporting:
         raise JournalError("a claim needs evidence: name at least one supporting entry with --for")
-    _check_evidence(book, topic, supporting, "--for")
-    _check_evidence(book, topic, list(against or []), "--against")
 
     def make(state: dict[str, dict[str, Any]]) -> dict[str, Any]:
+        _check_evidence(book, topic, supporting, "--for")
+        _check_evidence(book, topic, list(against or []), "--against")
         event: dict[str, Any] = {"action": "add", "kind": "claim", "claim": _next_id(state, "claim"),
                                  "author": author, "text": text.strip(), "strength": strength,
                                  "for": list(supporting), "against": list(against or [])}
@@ -379,17 +432,17 @@ def revise(book: Notebook, topic: str, cid: str, author: str, why: str,
         changes["for"] = changes.pop("supporting")
     wanted = {k: v for k, v in changes.items() if v is not None}
     _check_fields(wanted.get("strength"), wanted.get("role"))
-    if "for" in wanted:
-        if not wanted["for"]:
-            raise JournalError("a claim needs evidence: name at least one supporting entry")
-        _check_evidence(book, topic, wanted["for"], "--for")
-    if "against" in wanted:
-        _check_evidence(book, topic, wanted["against"], "--against")
+    if "for" in wanted and not wanted["for"]:
+        raise JournalError("a claim needs evidence: name at least one supporting entry")
     for field in ("text", "source"):
         if field in wanted and not str(wanted[field]).strip():
             raise JournalError(f"--{field} cannot be empty")
 
     def make(state: dict[str, dict[str, Any]]) -> dict[str, Any]:
+        if "for" in wanted:
+            _check_evidence(book, topic, wanted["for"], "--for")
+        if "against" in wanted:
+            _check_evidence(book, topic, wanted["against"], "--against")
         claim = _live(state, topic, cid)
         wrong = set(wanted) - set(REVISABLE[claim["kind"]])
         if wrong:
@@ -424,9 +477,6 @@ def review(book: Notebook, topic: str, cid: str, author: str, note: str | None =
         claim = _live(state, topic, cid)
         if claim["status"] != "adopted":
             raise JournalError(f"{topic} {cid} is a draft; it is reviewed once it has been adopted")
-        if claim["reviewed_by"]:
-            raise JournalError(f"{topic} {cid} was already reviewed by {claim['reviewed_by']} since"
-                               " its last change")
         event: dict[str, Any] = {"action": "review", "claim": cid, "author": author}
         if note:
             event["note"] = note
@@ -498,43 +548,17 @@ def verify(book: Notebook) -> list[str]:
     topics = book.known_topics()
     for path in sorted(folder.iterdir()):
         name = f"{FOLDER}/{path.name}"
-        if path.name.startswith("."):
-            continue
-        if not path.is_file() or path.suffix != ".jsonl":
+        if path.name.startswith(".") and path.suffix != ".jsonl":
+            continue  # a system file such as .DS_Store; never published either
+        if not is_log(path):
             problems.append(f"{name} is not a claims log; {FOLDER}/ holds only <topic>.jsonl files")
             continue
         if path.stem not in topics:
             problems.append(f"{name} is the log of {path.stem!r}, which is not a topic of this notebook")
-        previous = GENESIS
-        parsed: list[dict[str, Any]] = []
-        for n, line in enumerate(path.read_text().splitlines(), start=1):
-            try:
-                event = json.loads(line)
-            except json.JSONDecodeError:
-                problems.append(f"{name}: line {n} is not JSON")
-                break
-            if not isinstance(event, dict):
-                problems.append(f"{name}: line {n} is not a JSON object")
-                break
-            if event.get("seq") != n:
-                problems.append(f"{name}: numbering broken at line {n}")
-            if event.get("prev_hash") != previous:
-                problems.append(f"{name}: line {n} does not follow the line before it (chain broken)")
-            if entry_hash(event) != event.get("hash"):
-                problems.append(f"{name}: line {n} does not match its hash (changed after writing)")
-            if event.get("topic") != path.stem:
-                problems.append(f"{name}: line {n} belongs to the topic {event.get('topic')!r}")
-            raw = event.get("changes")
-            changes: dict[str, Any] = raw if isinstance(raw, dict) else {}
-            for field in ("for", "against"):
-                for value in (event.get(field), changes.get(field)):
-                    for eid in value if isinstance(value, list) else []:
-                        if eid not in known:
-                            problems.append(f"{name}: line {n} cites {eid}, which is not in the notebook")
-            previous = str(event.get("hash"))
-            parsed.append(event)
-        else:
-            problems.extend(f"{name}: {p}" for p in replay(parsed)[1])
+        found, trouble = read_log(path, path.stem, known)
+        problems.extend(trouble)
+        if not trouble:
+            problems.extend(f"{name}: {p}" for p in replay(found)[1])
     return problems
 
 

@@ -62,7 +62,7 @@ The optional story fields cost nothing to leave out, and they help anyone who la
 
 A claim starts as a **draft**.
 Whoever drafts it, usually an AI agent that has read every entry on the topic, **adopts** it when it is ready to stand behind.
-A person then **reviews** it.
+A person then **reviews** it, and may review it again later, for example to confirm it still stands after new entries.
 Any **revision** needs a reason and sends the claim back for review.
 A claim that no longer stands is **retired** with the reason; it stays in the log and appears with `maria claims <topic> --all`.
 
@@ -76,7 +76,7 @@ maria claims kinetics --stale
 ```
 
 lists every claim that a newer entry may change: an entry on the topic written after the claim was last written or reviewed, a label that puts an older entry on the topic, or a correction to an entry the claim cites.
-Reviewing or revising the claim makes it current again.
+Reviewing the claim again, or revising it, makes it current again.
 
 ## For other tools
 

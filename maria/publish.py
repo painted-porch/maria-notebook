@@ -22,6 +22,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from maria.claims import is_log
 from maria.code import unpushed
 from maria.journal import JournalError, Notebook
 
@@ -119,7 +120,8 @@ def publish(book: Notebook, anchor: bool = False) -> dict[str, Any]:
         if not (path.read_text() if path.is_file() else "").startswith(text):
             raise JournalError(f"{name} no longer begins with the claims already committed,"
                                " so it was changed or cut after it was published")
-    for path in sorted((root / "claims").glob("*.jsonl")) if (root / "claims").is_dir() else []:
+    for path in [p for p in sorted((root / "claims").glob("*.jsonl")) if is_log(p)] \
+            if (root / "claims").is_dir() else []:
         name = f"claims/{path.name}"
         if path.read_text() != committed(root, name):
             changed_claims.append(path.stem)
@@ -131,7 +133,7 @@ def publish(book: Notebook, anchor: bool = False) -> dict[str, Any]:
     mark = book.anchor() if anchor else None
     parts = [p for p in RECORD if p != "claims" and (root / p).exists()]
     parts += [f"claims/{p.name}" for p in sorted((root / "claims").glob("*.jsonl"))
-              if (root / "claims").is_dir()]
+              if (root / "claims").is_dir() and is_log(p)]
     git(root, "add", "--", *parts)
     fresh = git(root, "diff", "--cached", "--quiet", "--", *parts, check=False).returncode != 0
     if fresh:

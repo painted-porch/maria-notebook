@@ -57,6 +57,33 @@ Gives earlier entries a topic (or, with `--remove`, takes it off) by writing a l
 Writes down the head of the chain in `anchors.jsonl`.
 Usually run as `maria publish --anchor`, so the anchor is pushed at once.
 
+## Claims
+
+See [Claims](claims.md).
+
+### `maria claim add TOPIC TEXT --strength S --for ID ... [options]`
+
+Adds a claim to a topic, as a draft, with the next ID (`C1`, `C2`).
+`--strength` is one of `may`, `consistent-with`, `suggests`, `indicates`, `strongly-indicates`, `confirms`, `shows`.
+`--for` names the supporting entries and `--against` any that count against it; each must be on the topic.
+Optional story fields: `--role` (hook, context, result, control, limit, twist, implication), `--doubt`, `--wording`.
+With `--background` and `--source CITATION` instead of `--strength` and `--for`, it adds a background fact (`B1`, `B2`).
+
+### `maria claim revise TOPIC ID --why REASON [--text ...] [--strength ...] [--for ...] [--against ...] [--source ...] [--role ...] [--doubt ...] [--wording ...]`
+
+Changes a claim; the old version stays in the log and any review is cleared.
+`--against` with no IDs clears the list of opposing entries.
+
+### `maria claim adopt TOPIC ID`, `maria claim review TOPIC ID [--note TEXT]`, `maria claim retire TOPIC ID --why REASON`
+
+Adopt a drafted claim; record that a person reviewed an adopted claim as it now stands; retire a claim for good, with the reason.
+Each takes `--author NAME` (default: the notebook's owner).
+
+### `maria claims TOPIC [--all] [--stale] [--json]`
+
+Lists a topic's claims as they stand.
+`--all` includes retired claims, `--stale` shows only claims that newer entries may change, and `--json` prints them for other tools.
+
 ## Reading
 
 ### `maria verify [--without-data] [--bucket]`

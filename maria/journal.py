@@ -389,7 +389,9 @@ class Notebook:
             if held is None or held.get("hash") != anchor["head"]:
                 problems.append(f"anchor of {anchor['at']} no longer matches entry"
                                 f" {anchor['entries']} (the chain was rewritten)")
-        return problems
+        from maria.claims import verify as verify_claims  # maria.claims imports this module
+
+        return problems + verify_claims(self)
 
     def topics_of(self, entries: list[dict[str, Any]] | None = None) -> dict[str, list[str]]:
         """

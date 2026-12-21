@@ -6,10 +6,11 @@ description: >
   or run is planned, approved, started, paused, stopped, changed, corrected or finished, whenever
   a result is read against what was expected, whenever something goes wrong, and whenever the
   user says "record this", "put it in the notebook", "lab notebook", "notebook entry", "Maria",
-  or asks to see or check the notebook. Record at the moment it happens, not at the end of the
-  session.
+  or asks to see or check the notebook. Also use it to distill a topic into claims: when the
+  user asks what a topic's results mean or add up to, or claims are stale. Record at the moment
+  it happens, not at the end of the session.
 user-invocable: true
-argument-hint: "[add|correct|verify|toc|serve] or a description of what to record"
+argument-hint: "[add|correct|claims|verify|toc|serve] or a description of what to record"
 ---
 
 # Maria: record the work as it happens
@@ -74,7 +75,7 @@ maria add /abs/path/to/notebook/drafts/<file>.md --kind experiment --topic <topi
 
 ## Corrections
 
-Never edit `entries.jsonl`, `anchors.jsonl` or anything in `figures/`.
+Never edit `entries.jsonl`, `anchors.jsonl`, anything in `claims/` or anything in `figures/`.
 To fix a mistake, quote the exact words and give the reason; the quoted words must appear exactly once in that section, so quote enough of them to be unique:
 
 ```bash
@@ -84,6 +85,27 @@ maria correct M-0005 --field observations --was "12 of 10" --now "10 of 10" --wh
 A correction is made once: Maria refuses a second correction of the same words, so check `maria toc` before repeating one after an interruption.
 A sealed entry cannot gain a section; to add something missing, write a new entry with `--ref` to the original.
 A wrong topic is fixed with `maria label <topic> <id> --remove`, then `maria label <right topic> <id>` (add `--new` if that topic does not exist yet).
+
+## Distilling a topic into claims
+
+Claims say what a topic's entries add up to (see `docs/claims.md`).
+Distill a topic when the user asks what it means, after a result that changes what the topic shows, or when `maria claims <topic> --stale` lists claims.
+
+1. Read every entry on the topic (`maria toc --topic <topic>`, then the entries themselves) and the claims it already has (`maria claims <topic> --all`).
+2. For each thing the entries show, add a claim with the weakest strength the evidence honestly supports, every entry for it and every entry against it:
+
+```bash
+maria claim add <topic> "<one sentence>" --strength suggests --for M-0012 M-0015 --against M-0014 \
+  --role result --doubt "<the doubt it answers, for a control>" --wording "<how it may be said>"
+```
+
+   - A single run suggests at most; say "consistent-with" when the entries fit the claim but were not designed to test it.
+   - Background facts from outside the notebook take `--background --source "<citation>"`.
+   - Role, doubt and wording are optional; fill them when the topic may be presented or told.
+3. When the evidence changes, revise with the reason (`maria claim revise <topic> C2 --strength indicates --for ... --why "..."`), and retire a claim that no longer stands (`maria claim retire <topic> C3 --why "..."`). Never delete or rewrite a line of a claims log.
+4. Adopt the claims you would stand behind (`maria claim adopt <topic> C1`), then tell the user which claims wait for their review.
+   Never run `maria claim review`: the review is the person's.
+5. Publish, as for an entry.
 
 ## Rules
 

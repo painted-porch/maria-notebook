@@ -44,10 +44,17 @@ SKILL = DOCS.parent / "skills" / "maria"
 
 
 def _options(command: str) -> set[str]:
-    """The long options a maria command accepts."""
+    """The long options a maria command accepts, including those of its own subcommands."""
     parser = cli.build_parser()
-    sub = next(a for a in parser._actions if a.dest == "command").choices[command]
-    return {o for a in sub._actions for o in a.option_strings if o.startswith("--")}
+    found: set[str] = set()
+    todo = [next(a for a in parser._actions if a.dest == "command").choices[command]]
+    while todo:
+        sub = todo.pop()
+        for action in sub._actions:
+            found |= {o for o in action.option_strings if o.startswith("--")}
+            if isinstance(action.choices, dict):
+                todo.extend(action.choices.values())
+    return found
 
 
 def test_the_skill_names_only_real_commands_and_options() -> None:

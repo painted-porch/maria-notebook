@@ -110,7 +110,8 @@ def publish(book: Notebook, anchor: bool = False) -> dict[str, Any]:
         if not (path.read_text() if path.is_file() else "").startswith(text):
             raise JournalError(f"{name} no longer begins with the record already committed,"
                                " so it was changed or cut after it was published")
-    pushed_claims = git(root, "ls-tree", "--name-only", "HEAD", "claims/", check=False).stdout.split()
+    pushed_claims = [n for n in git(root, "ls-tree", "-r", "--name-only", "HEAD", "claims/",
+                                    check=False).stdout.split() if n.endswith(".jsonl")]
     changed_claims = []
     for name in pushed_claims:
         path = root / name
@@ -128,7 +129,9 @@ def publish(book: Notebook, anchor: bool = False) -> dict[str, Any]:
         raise JournalError("an entry names code its repository does not hold, so nothing is"
                            " published: " + "; ".join(missing))
     mark = book.anchor() if anchor else None
-    parts = [p for p in RECORD if (root / p).exists()]
+    parts = [p for p in RECORD if p != "claims" and (root / p).exists()]
+    parts += [f"claims/{p.name}" for p in sorted((root / "claims").glob("*.jsonl"))
+              if (root / "claims").is_dir()]
     git(root, "add", "--", *parts)
     fresh = git(root, "diff", "--cached", "--quiet", "--", *parts, check=False).returncode != 0
     if fresh:

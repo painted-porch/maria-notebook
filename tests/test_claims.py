@@ -173,12 +173,14 @@ class TestStale:
         assert claims.stale(book, "kinetics") == {"C1": ["M-0005"]}
 
     def test_a_correction_to_cited_evidence_makes_a_claim_stale(self, book: journal.Notebook) -> None:
-        """Correcting an entry a claim rests on calls the claim into question."""
+        """Correcting an entry a claim rests on calls the claim into question, even off the topic."""
         book.add({"title": "Run at 60 C", "results": "12 of 10 rose"}, author="J", topics=["imaging"])
         book.label("kinetics", ["M-0005"], author="J")
         claims.add(book, "kinetics", "a", strength="may", supporting=["M-0005"], author="A")
-        book.correct("M-0005", "results", "12 of 10", "10 of 10", "typo", author="J")
-        assert "M-0007" in claims.stale(book, "kinetics")["C1"]
+        book.label("kinetics", ["M-0005"], author="J", remove=True)
+        fix = book.correct("M-0005", "results", "12 of 10", "10 of 10", "typo", author="J")
+        assert "kinetics" not in fix["topics"]
+        assert fix["id"] in claims.stale(book, "kinetics")["C1"]
 
     def test_reviewing_clears_staleness(self, book: journal.Notebook) -> None:
         """Once a person has looked again, the claim is current."""
@@ -301,3 +303,123 @@ class TestCommandLine:
         assert "C1" not in capsys.readouterr().out
         self.run(book, "claims", "kinetics", "--all")
         assert "overstated" in capsys.readouterr().out
+
+
+def forge(book: journal.Notebook, topic: str, event: dict[str, object], name: str | None = None) -> None:
+    """Append a line with a correct number, chain and hash but contents the rules forbid."""
+    path = book.root / "claims" / f"{name or topic}.jsonl"
+    path.parent.mkdir(exist_ok=True)
+    lines = path.read_text().splitlines() if path.exists() else []
+    prev = json.loads(lines[-1])["hash"] if lines else journal.GENESIS
+    full = {"seq": len(lines) + 1, "at": "2026-01-01T00:00:00+00:00", "topic": topic, **event,
+            "entries": 4, "prev_hash": prev}
+    full["hash"] = journal.entry_hash(full)
+    with path.open("a") as sink:
+        sink.write(json.dumps(full) + "\n")
+
+
+class TestHardening:
+    """What the independent review found: races, hand-written lines, stray files, dropped options."""
+
+    def test_two_writers_cannot_both_retire_a_claim(self, book: journal.Notebook) -> None:
+        """State is read under the lock, so the second of two waiting writers sees the first's work."""
+        import threading
+        import time
+
+        claims.add(book, "kinetics", "a", strength="may", supporting=["M-0002"], author="A")
+        results: list[str] = []
+
+        def retire() -> None:
+            try:
+                claims.retire(journal.Notebook(book.root), "kinetics", "C1", author="A", why="w")
+                results.append("ok")
+            except journal.JournalError:
+                results.append("refused")
+
+        holder = journal.Notebook(book.root)
+        with holder._locked():
+            threads = [threading.Thread(target=retire) for _ in range(2)]
+            for t in threads:
+                t.start()
+            time.sleep(0.3)
+        for t in threads:
+            t.join()
+        assert sorted(results) == ["ok", "refused"]
+        assert [e["action"] for e in log(book)] == ["add", "retire"]
+
+    def test_a_line_that_is_not_an_object_is_reported_not_a_crash(self, book: journal.Notebook) -> None:
+        """'[]' is JSON but not an event."""
+        claims.add(book, "kinetics", "a", strength="may", supporting=["M-0002"], author="A")
+        with (book.root / "claims" / "kinetics.jsonl").open("a") as sink:
+            sink.write("[]\n")
+        assert any("not a JSON object" in p for p in book.verify())
+
+    def test_a_forged_adoption_of_a_missing_claim_is_reported(self, book: journal.Notebook,
+                                                              capsys: pytest.CaptureFixture[str]) -> None:
+        """A well-hashed line naming C9 is caught by replay, and commands refuse instead of crashing."""
+        claims.add(book, "kinetics", "a", strength="may", supporting=["M-0002"], author="A")
+        forge(book, "kinetics", {"action": "adopt", "claim": "C9", "author": "X"})
+        assert any("C9" in p for p in book.verify())
+        assert cli.main(["--notebook", str(book.root), "claims", "kinetics"]) == 2
+        assert "does not verify" in capsys.readouterr().err
+
+    def test_a_forged_second_add_of_c1_is_reported(self, book: journal.Notebook) -> None:
+        """Adding C1 again would silently replace it; replay names the next ID it should have been."""
+        claims.add(book, "kinetics", "a", strength="may", supporting=["M-0002"], author="A")
+        forge(book, "kinetics", {"action": "add", "kind": "claim", "claim": "C1", "author": "X",
+                                 "text": "b", "strength": "shows", "for": ["M-0002"], "against": []})
+        assert any("next claim is C2" in p for p in book.verify())
+
+    def test_a_renamed_log_is_reported(self, book: journal.Notebook) -> None:
+        """Every line names its topic, so a log moved to another topic's file is caught."""
+        claims.add(book, "kinetics", "a", strength="may", supporting=["M-0002"], author="A")
+        (book.root / "claims" / "kinetics.jsonl").rename(book.root / "claims" / "imaging.jsonl")
+        assert any("belongs to the topic 'kinetics'" in p for p in book.verify())
+
+    def test_a_log_for_a_topic_that_does_not_exist_is_reported(self, book: journal.Notebook) -> None:
+        """claims/nosuch.jsonl is not the log of any topic."""
+        forge(book, "nosuch", {"action": "add", "kind": "background", "claim": "B1", "author": "X",
+                               "text": "t", "source": "s"})
+        assert any("not a topic" in p for p in book.verify())
+
+    @pytest.mark.parametrize("name", ["kinetics.jsonl.orig", "sub"])
+    def test_anything_else_in_the_claims_folder_is_reported(self, book: journal.Notebook,
+                                                            name: str) -> None:
+        """Only <topic>.jsonl files belong there, so nothing unchecked can be published."""
+        claims.add(book, "kinetics", "a", strength="may", supporting=["M-0002"], author="A")
+        stray = book.root / "claims" / name
+        if name == "sub":
+            stray.mkdir()
+            (stray / "x.jsonl").write_text("not json\n")
+        else:
+            stray.write_text("old copy\n")
+        assert any("not a claims log" in p for p in book.verify())
+
+    @pytest.mark.parametrize("extra, match", [
+        (["--strength", "may", "--for", "M-0002", "--source", "Nature 2020"], "--source is for"),
+        (["--background", "--source", "s", "--doubt", "d"], "--doubt"),
+        (["--background", "--source", "s", "--wording", "w"], "--wording"),
+    ])
+    def test_options_that_do_not_apply_are_refused(self, book: journal.Notebook, extra: list[str],
+                                                   match: str, capsys: pytest.CaptureFixture[str]) -> None:
+        """Nothing the user typed is silently dropped."""
+        assert cli.main(["--notebook", str(book.root), "claim", "add", "kinetics", "t", *extra]) == 2
+        assert match in capsys.readouterr().err
+
+    def test_a_source_cannot_be_added_to_a_claim_by_revision(self, book: journal.Notebook) -> None:
+        """A claim cites entries; only a background fact has a source."""
+        claims.add(book, "kinetics", "a", strength="may", supporting=["M-0002"], author="A")
+        with pytest.raises(journal.JournalError, match="--source"):
+            claims.revise(book, "kinetics", "C1", author="A", why="w", source="Nature")
+
+    def test_each_line_names_its_topic(self, book: journal.Notebook) -> None:
+        """The topic is part of what each line's hash seals."""
+        claims.add(book, "kinetics", "a", strength="may", supporting=["M-0002"], author="A")
+        assert log(book)[0]["topic"] == "kinetics"
+
+
+    def test_the_rules_are_checked_again_just_before_writing(self, book: journal.Notebook) -> None:
+        """Even an event built wrongly inside Maria is refused before it reaches the log."""
+        with pytest.raises(journal.JournalError, match="C9"):
+            claims._write(book, "kinetics", lambda state: {"action": "adopt", "claim": "C9", "author": "X"})
+        assert not (book.root / "claims" / "kinetics.jsonl").exists()

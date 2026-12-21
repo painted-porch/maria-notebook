@@ -50,7 +50,7 @@ The revision clears the review, because the claim has changed, and the old wordi
 | ID | `C1`, `C2` for claims and `B1`, `B2` for background facts, numbered per topic. |
 | Text | One sentence saying what the entries show. |
 | Strength | From weakest to strongest: `may`, `consistent-with`, `suggests`, `indicates`, `strongly-indicates`, `confirms`, `shows`. A single run suggests at most. |
-| For, against | Entries on the topic. Maria refuses an entry that does not exist or is not on the topic (give it the topic with `maria label`). |
+| For, against | Entries on the topic. When the claim is written, Maria refuses an entry that does not exist or is not on the topic (give it the topic with `maria label`). |
 | Source | For a background fact, the citation it can be checked against. |
 | Role (optional) | Its part when the story is told: `hook`, `context`, `result`, `control`, `limit`, `twist`, `implication`. |
 | Doubt (optional) | For a control, the doubt it answers, such as "is it just the heat?". |
@@ -89,7 +89,9 @@ A tool that tells the story can then tie every sentence it says to a claim ID, a
 
 ## Integrity
 
-A claims log is chained like the notebook: each line carries the hash of the line before it and its own.
-`maria verify` names a changed or removed line, and nothing is added to a log that does not verify.
+A claims log is chained like the notebook: each line names its topic and carries the hash of the line before it and its own.
+`maria verify` names a changed or removed line, a log in the wrong topic's file, a log for a topic the notebook does not have, and anything in `claims/` that is not a log.
+It also replays every line against the rules, so a line written by hand that adopts a claim that was never added, or adds a claim a second time, is reported rather than believed.
+Nothing is added to a log that does not verify, and every change is checked and written while the notebook's write lock is held, so two writers at once cannot both act on the same state.
 `maria publish` commits the logs with the rest of the record and refuses to push if a line already published was changed.
 Anchors cover the notebook's entries; a claims log's protection against a wholesale rewrite is its pushed history.

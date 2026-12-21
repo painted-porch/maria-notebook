@@ -93,7 +93,7 @@ The first entry's `prev_hash` is 64 zeros; every later entry's `prev_hash` is th
 `claims/<topic>.jsonl` holds one topic's claims, one event a line, never rewritten:
 
 ```json
-{"seq": 1, "at": "2026-03-02T10:00:00.000000+00:00", "action": "add", "kind": "claim",
+{"seq": 1, "at": "2026-03-02T10:00:00.000000+00:00", "topic": "kinetics", "action": "add", "kind": "claim",
  "author": "Agent", "text": "Catalase activity falls above 40 °C.", "strength": "suggests",
  "for": ["M-0002", "M-0003"], "against": [], "role": "result", "claim": "C1",
  "entries": 3, "prev_hash": "0000...", "hash": "5be1..."}
@@ -101,7 +101,9 @@ The first entry's `prev_hash` is 64 zeros; every later entry's `prev_hash` is th
 
 `action` is `add`, `revise` (with `changes` and `why`), `adopt`, `review` (with an optional `note`) or `retire` (with `why`).
 `kind` is `claim` or `background` (a background fact has `source` in place of `strength`, `for` and `against`).
+`topic` must match the file's name.
 `entries` is how many notebook entries existed when the line was written, which is how staleness is found.
+Replayed in order, every line must be allowed: claims are added with the next free ID, an adoption names a draft, a review an adopted claim that has not been reviewed since its last change, and nothing changes a retired claim.
 `hash` is computed exactly as an entry's is (see above), and the first line's `prev_hash` is 64 zeros.
 
 ## Data copies in storage

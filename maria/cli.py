@@ -107,11 +107,18 @@ def _claim(book: Notebook, args: argparse.Namespace, author: str) -> None:
     """Run one ``maria claim`` command and say what was written."""
     action = args.claim_command
     if action == "add" and args.background:
-        if args.strength or args.supporting or args.against:
-            raise JournalError("a background fact takes --source, not --strength, --for or --against")
+        extra = [o for o, v in (("--strength", args.strength), ("--for", args.supporting),
+                                ("--against", args.against), ("--doubt", args.doubt),
+                                ("--wording", args.wording)) if v]
+        if extra:
+            raise JournalError("a background fact takes --source and optionally --role, not "
+                               + ", ".join(extra))
         done = claims.add_background(book, args.topic, args.text, source=args.source or "",
                                      author=author, role=args.role)
     elif action == "add":
+        if args.source:
+            raise JournalError("--source is for a background fact; add --background, or cite"
+                               " entries with --for")
         if not args.strength:
             raise JournalError("a claim needs --strength, one of " + ", ".join(claims.STRENGTHS))
         done = claims.add(book, args.topic, args.text, strength=args.strength,

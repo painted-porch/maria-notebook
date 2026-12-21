@@ -27,6 +27,7 @@ The hash is computed over the entry's JSON with its keys sorted and no extra spa
 5. **Data files.** Every raw data file is still where it was recorded, with the same hash.
    On a copy of the notebook that does not have the data, `--without-data` passes over missing files (a file that is present and changed still fails).
 6. **Anchors.** Every anchor still matches the entry it names (see below).
+7. **Claims logs.** Every line of every topic's claims log is numbered, chained and matches its hash, and every entry it cites exists.
 
 With `--bucket`, it also reads back every copy of the data in the notebook's [storage](storage.md) and checks it.
 

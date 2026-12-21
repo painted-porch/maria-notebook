@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## Unreleased
 
+- Claims: what a topic's entries add up to, kept per topic in an append-only, hash-chained log (`claims/<topic>.jsonl`). `maria claim add / revise / adopt / review / retire` and `maria claims <topic>` (with `--stale`, `--all` and `--json`). Each claim has a strength, the entries for and against it, and optional story fields (role, the doubt it answers, allowed wording); background facts carry a citation. `maria verify` checks the logs and `maria publish` pushes them.
+
 ## 0.1.0
 
 The first public release.

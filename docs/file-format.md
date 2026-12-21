@@ -12,6 +12,7 @@ The format is identified by `"format": "maria/1"` in `notebook.json`; changes to
 | `entries.jsonl` | Every entry, one JSON object per line, in the order written. | yes |
 | `anchors.jsonl` | The head of the chain at chosen moments, one JSON object per line. | yes |
 | `figures/` | Copies of attached figures, named `<first 12 characters of hash>-<original name>`. | yes |
+| `claims/` | One claims log per topic, `<topic>.jsonl` (see below). | yes |
 | `hosting.json` | Where the viewer and data copies go. Local settings. | no |
 | `drafts/` | Entry files before they are added. Not part of the record. | no |
 | `site/` | The built viewer. | no |
@@ -86,6 +87,22 @@ The first entry's `prev_hash` is 64 zeros; every later entry's `prev_hash` is th
 ```
 
 `head` must equal the `hash` of entry number `entries`.
+
+## Claims logs
+
+`claims/<topic>.jsonl` holds one topic's claims, one event a line, never rewritten:
+
+```json
+{"seq": 1, "at": "2026-03-02T10:00:00.000000+00:00", "action": "add", "kind": "claim",
+ "author": "Agent", "text": "Catalase activity falls above 40 °C.", "strength": "suggests",
+ "for": ["M-0002", "M-0003"], "against": [], "role": "result", "claim": "C1",
+ "entries": 3, "prev_hash": "0000...", "hash": "5be1..."}
+```
+
+`action` is `add`, `revise` (with `changes` and `why`), `adopt`, `review` (with an optional `note`) or `retire` (with `why`).
+`kind` is `claim` or `background` (a background fact has `source` in place of `strength`, `for` and `against`).
+`entries` is how many notebook entries existed when the line was written, which is how staleness is found.
+`hash` is computed exactly as an entry's is (see above), and the first line's `prev_hash` is 64 zeros.
 
 ## Data copies in storage
 

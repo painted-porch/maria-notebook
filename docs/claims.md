@@ -1,0 +1,95 @@
+# Claims: what a topic means
+
+The notebook records what happened, one entry at a time.
+After enough entries, you need a level above it: what does everything on this topic add up to, how sure are you, and on what evidence?
+Claims are that level.
+
+A claim is one sentence about a topic, with a strength and the entries that support it (and any that count against it).
+A background fact is something from outside the notebook that the story needs, with its citation.
+Each topic keeps its claims in its own log, `claims/<topic>.jsonl`, beside the notebook's entries.
+
+## A worked example
+
+```bash
+maria claim add kinetics "Catalase activity falls above 40 °C." \
+  --strength suggests --for M-0002 M-0003 --role result
+maria claim add kinetics "Catalase splits hydrogen peroxide into water and oxygen." \
+  --background --source "Any biochemistry textbook, the chapter on enzymes"
+maria claim adopt kinetics C1
+maria claims kinetics
+```
+
+```
+C1   suggests            adopted, waiting for review
+     Catalase activity falls above 40 °C.
+     for M-0002 M-0003 · role: result
+B1   background          draft
+     Catalase splits hydrogen peroxide into water and oxygen.
+     source: Any biochemistry textbook, the chapter on enzymes
+```
+
+A colleague then looks at it and agrees:
+
+```bash
+maria claim review kinetics C1 --note "agreed; repeat with a second extract before saying more"
+```
+
+Later a second extract gives the same result, so the claim is strengthened, with the reason:
+
+```bash
+maria claim revise kinetics C1 --strength indicates --for M-0002 M-0003 M-0007 \
+  --why "a second extract (M-0007) gives the same fall"
+```
+
+The revision clears the review, because the claim has changed, and the old wording stays in the log.
+
+## The parts of a claim
+
+| Part | What it holds |
+| --- | --- |
+| ID | `C1`, `C2` for claims and `B1`, `B2` for background facts, numbered per topic. |
+| Text | One sentence saying what the entries show. |
+| Strength | From weakest to strongest: `may`, `consistent-with`, `suggests`, `indicates`, `strongly-indicates`, `confirms`, `shows`. A single run suggests at most. |
+| For, against | Entries on the topic. Maria refuses an entry that does not exist or is not on the topic (give it the topic with `maria label`). |
+| Source | For a background fact, the citation it can be checked against. |
+| Role (optional) | Its part when the story is told: `hook`, `context`, `result`, `control`, `limit`, `twist`, `implication`. |
+| Doubt (optional) | For a control, the doubt it answers, such as "is it just the heat?". |
+| Wording (optional) | How the claim may be said given its strength, such as "falls above 40 °C" but never "always". |
+
+The optional story fields cost nothing to leave out, and they help anyone who later presents the work or tells it to the public: a story is a sequence of claims playing roles, and a control only persuades when the doubt it answers is said first.
+
+## Who does what
+
+A claim starts as a **draft**.
+Whoever drafts it, usually an AI agent that has read every entry on the topic, **adopts** it when it is ready to stand behind.
+A person then **reviews** it.
+Any **revision** needs a reason and sends the claim back for review.
+A claim that no longer stands is **retired** with the reason; it stays in the log and appears with `maria claims <topic> --all`.
+
+Maria records who did each step, but it has no user accounts, so it cannot prove who typed a name.
+If the division of labour matters, write it into the agent's instructions (the [Maria skill](../skills/maria/SKILL.md) tells agents never to run `maria claim review`).
+
+## Keeping claims current
+
+```bash
+maria claims kinetics --stale
+```
+
+lists every claim that a newer entry may change: an entry on the topic written after the claim was last written or reviewed, a label that puts an older entry on the topic, or a correction to an entry the claim cites.
+Reviewing or revising the claim makes it current again.
+
+## For other tools
+
+```bash
+maria claims kinetics --json
+```
+
+prints the topic's claims as they stand, with their stale lists, for anything that builds on them: a presentation, a study page, a short video or its post.
+A tool that tells the story can then tie every sentence it says to a claim ID, and every claim leads down to entries, data and code.
+
+## Integrity
+
+A claims log is chained like the notebook: each line carries the hash of the line before it and its own.
+`maria verify` names a changed or removed line, and nothing is added to a log that does not verify.
+`maria publish` commits the logs with the rest of the record and refuses to push if a line already published was changed.
+Anchors cover the notebook's entries; a claims log's protection against a wholesale rewrite is its pushed history.

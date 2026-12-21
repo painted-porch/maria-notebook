@@ -73,6 +73,7 @@ maria correct M-0001 --field observations --was "3 of 10" --now "4 of 10" --why 
 - **Tamper evidence.** A hash chain over every entry, fingerprints of every data file and figure, and anchors that record the head of the chain outside the notebook. See [How the integrity works](docs/integrity.md).
 - **A standard entry format.** Objective, Materials and methods, Deviations, Observations, Results, Conclusion and Next steps by default, or [your own sections](docs/entries.md#sections) chosen when the notebook starts.
 - **Topics.** Entries are numbered in the order written; topics show one line of work at a time.
+- **Claims.** A level above the entries: what a topic adds up to, one sentence at a time, each with its strength, the entries for and against it, and who adopted and reviewed it. See [Claims](docs/claims.md).
 - **Data and code by fingerprint and commit.** An entry that records data names the committed code that produced it, or says why there is none.
 - **Publishing with outside timestamps.** `maria publish` commits the record and pushes it to any git host, whose history shows when each entry left your machine.
 - **A copy of your data off your machine.** On a shared drive, a synced folder, or any S3-compatible bucket (AWS S3, Cloudflare R2, Backblaze B2, MinIO). See [Storage](docs/storage.md).
@@ -86,6 +87,7 @@ maria correct M-0001 --field observations --was "3 of 10" --now "4 of 10" --why 
 | --- | --- |
 | [Getting started](docs/getting-started.md) | Installing, starting a notebook, the daily routine. |
 | [Writing entries](docs/entries.md) | The entry format, kinds, sections, topics, figures, data, code and corrections. |
+| [Claims](docs/claims.md) | What a topic means: claims with strength and evidence, background facts, review, and staleness. |
 | [How the integrity works](docs/integrity.md) | What the hash chain, fingerprints and anchors prove, and what they do not. |
 | [Publishing with git](docs/publishing.md) | Pushing the record to GitHub, GitLab or any git host. |
 | [Storage](docs/storage.md) | Copying data to a folder or an S3-compatible bucket, and checking the copies. |

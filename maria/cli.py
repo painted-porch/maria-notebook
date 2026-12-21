@@ -54,7 +54,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from maria import __version__, deploy, publish, site, store
+from maria import __version__, claims, deploy, publish, site, store
 from maria.journal import ADD_KINDS, JournalError, Notebook, find_notebook, parse_markdown
 
 
@@ -101,6 +101,69 @@ def _read_draft(path: Path) -> str:
         raise JournalError(f"{path} is not UTF-8 text; save the draft as UTF-8") from None
     except OSError as exc:
         raise JournalError(f"cannot read the draft {path}: {exc.strerror}") from None
+
+
+def _claim(book: Notebook, args: argparse.Namespace, author: str) -> None:
+    """Run one ``maria claim`` command and say what was written."""
+    action = args.claim_command
+    if action == "add" and args.background:
+        if args.strength or args.supporting or args.against:
+            raise JournalError("a background fact takes --source, not --strength, --for or --against")
+        done = claims.add_background(book, args.topic, args.text, source=args.source or "",
+                                     author=author, role=args.role)
+    elif action == "add":
+        if not args.strength:
+            raise JournalError("a claim needs --strength, one of " + ", ".join(claims.STRENGTHS))
+        done = claims.add(book, args.topic, args.text, strength=args.strength,
+                          supporting=args.supporting, against=args.against, author=author,
+                          role=args.role, doubt=args.doubt, wording=args.wording)
+    elif action == "revise":
+        done = claims.revise(book, args.topic, args.id, author=author, why=args.why,
+                             text=args.text, strength=args.strength, supporting=args.supporting,
+                             against=args.against, source=args.source, role=args.role,
+                             doubt=args.doubt, wording=args.wording)
+    elif action == "adopt":
+        done = claims.adopt(book, args.topic, args.id, author=author)
+    elif action == "review":
+        done = claims.review(book, args.topic, args.id, author=author, note=args.note)
+    else:
+        done = claims.retire(book, args.topic, args.id, author=author, why=args.why)
+    print(f"{args.topic} {done['claim']}: {action} written (line {done['seq']} of claims/{args.topic}.jsonl)")
+
+
+def _claims(book: Notebook, args: argparse.Namespace) -> None:
+    """Print a topic's claims, the stale ones only, or all of them as JSON."""
+    if args.topic not in book.known_topics():
+        raise JournalError(f"no such topic: {args.topic!r}; the notebook's topics are {book.known_topics()}")
+    if args.json:
+        print(json.dumps(claims.as_json(book, args.topic, include_retired=args.all), indent=1,
+                         ensure_ascii=False))
+        return
+    state = claims.current(book, args.topic)
+    stale = claims.stale(book, args.topic)
+    shown = 0
+    for cid, c in state.items():
+        if (c["status"] == "retired" and not args.all) or (args.stale and cid not in stale):
+            continue
+        shown += 1
+        if c["status"] == "retired":
+            status = f"retired: {c['retired_why']}"
+        elif c["status"] == "draft":
+            status = "draft"
+        else:
+            status = "adopted, " + (f"reviewed by {c['reviewed_by']}" if c["reviewed_by"]
+                                    else "waiting for review")
+        level = "background" if c["kind"] == "background" else c["strength"].replace("-", " ")
+        print(f"{cid:<4} {level:<19} {status}")
+        print(f"     {c['text']}")
+        detail = [f"source: {c['source']}"] if c["kind"] == "background" else [
+            "for " + " ".join(c["for"])] + (["against " + " ".join(c["against"])] if c["against"] else [])
+        detail += [f"{k}: {c[k]}" for k in ("role", "doubt", "wording") if c.get(k)]
+        print("     " + " · ".join(detail))
+        if cid in stale:
+            print("     newer on the topic: " + " ".join(stale[cid]))
+    if not shown:
+        print(f"no {'stale ' if args.stale else ''}claims on {args.topic}")
 
 
 def _count(n: int, one: str, many: str | None = None) -> str:
@@ -184,6 +247,54 @@ def build_parser() -> argparse.ArgumentParser:
                       help="push the record but do not upload the viewer")
     sub.add_parser("deploy", help="build the viewer and upload it to Cloudflare")
     sub.add_parser("store", help="copy the raw data files to the notebook's storage")
+    claim = sub.add_parser("claim", help="add, revise, adopt, review or retire a claim on a topic")
+    csub = claim.add_subparsers(dest="claim_command", required=True)
+    who = "who does it (default: the notebook's owner)"
+    c_add = csub.add_parser("add", help="add a claim (or, with --background, a background fact)")
+    c_add.add_argument("topic", help="a topic the notebook has")
+    c_add.add_argument("text", help="the claim, one sentence")
+    c_add.add_argument("--strength", help="how strongly the entries support it: "
+                       + ", ".join(claims.STRENGTHS))
+    c_add.add_argument("--for", dest="supporting", nargs="+", default=[], metavar="ID",
+                       help="entries on the topic that support it")
+    c_add.add_argument("--against", nargs="+", default=[], metavar="ID",
+                       help="entries on the topic that count against it")
+    c_add.add_argument("--background", action="store_true",
+                       help="a fact from outside the notebook; needs --source, not --strength or --for")
+    c_add.add_argument("--source", help="the citation for a background fact")
+    c_add.add_argument("--role", help="its part in the story, if told: " + ", ".join(claims.ROLES))
+    c_add.add_argument("--doubt", help="the doubt it answers, if it is a control")
+    c_add.add_argument("--wording", help="how it may be said, given its strength")
+    c_add.add_argument("--author", help=who)
+    c_rev = csub.add_parser("revise", help="change a claim; the old version stays in the log")
+    c_rev.add_argument("topic")
+    c_rev.add_argument("id", help="the claim, such as C1")
+    c_rev.add_argument("--why", required=True, help="the reason for the change")
+    c_rev.add_argument("--text")
+    c_rev.add_argument("--strength", help=", ".join(claims.STRENGTHS))
+    c_rev.add_argument("--for", dest="supporting", nargs="+", metavar="ID")
+    c_rev.add_argument("--against", nargs="+", metavar="ID")
+    c_rev.add_argument("--source")
+    c_rev.add_argument("--role", help=", ".join(claims.ROLES))
+    c_rev.add_argument("--doubt")
+    c_rev.add_argument("--wording")
+    c_rev.add_argument("--author", help=who)
+    for name, text in (("adopt", "adopt a drafted claim"), ("review", "record that you reviewed an adopted claim"),
+                       ("retire", "retire a claim for good, with the reason")):
+        c = csub.add_parser(name, help=text)
+        c.add_argument("topic")
+        c.add_argument("id", help="the claim, such as C1")
+        if name == "review":
+            c.add_argument("--note", help="what you think of it")
+        if name == "retire":
+            c.add_argument("--why", required=True, help="why it no longer stands")
+        c.add_argument("--author", help=who)
+    listing = sub.add_parser("claims", help="list a topic's claims as they stand")
+    listing.add_argument("topic")
+    listing.add_argument("--all", action="store_true", help="include retired claims")
+    listing.add_argument("--stale", action="store_true",
+                         help="only claims that newer entries on the topic may change")
+    listing.add_argument("--json", action="store_true", help="print them as JSON for other tools")
     return parser
 
 
@@ -295,6 +406,10 @@ def main(argv: list[str] | None = None) -> int:
             up = deploy.deploy(book)
             print(f"uploaded the viewer to the Worker {up['worker']}"
                       + (f": {up['url']}" if up['url'] else " (its workers.dev address is off)"))
+        elif args.command == "claim":
+            _claim(book, args, author)
+        elif args.command == "claims":
+            _claims(book, args)
         elif args.command == "store":
             problems = book.verify()
             for problem in problems:

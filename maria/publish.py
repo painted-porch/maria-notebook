@@ -7,9 +7,10 @@ received each push. That is what turns an anchor into protection against a
 notebook rewritten from its first entry.
 
 ``publish`` refuses unless the notebook verifies and the record already
-committed is an exact beginning of the record now (entries and anchors are only
-ever appended). It stages only the record itself, ``notebook.json``,
-``entries.jsonl``, ``anchors.jsonl`` and ``figures/``, so drafts and the built
+committed is an exact beginning of the record now (entries, anchors and each
+topic's claims log are only ever appended). It stages only the record itself,
+``notebook.json``, ``entries.jsonl``, ``anchors.jsonl``, ``figures/`` and
+``claims/``, so drafts and the built
 viewer stay on the keeper's machine, and it never forces a push. It also refuses
 while an entry not yet published names a code commit its repository does not
 hold, so every published entry's code can be fetched by anyone with access.
@@ -25,7 +26,7 @@ from maria.code import unpushed
 from maria.journal import JournalError, Notebook
 
 #: The files and folders that make up the record, as a commit holds them.
-RECORD = ("notebook.json", "entries.jsonl", "anchors.jsonl", "figures")
+RECORD = ("notebook.json", "entries.jsonl", "anchors.jsonl", "figures", "claims")
 #: The remote a notebook is pushed to.
 REMOTE = "origin"
 
@@ -44,7 +45,8 @@ def committed(root: Path, name: str) -> str:
     return done.stdout if done.returncode == 0 else ""
 
 
-def message(book: Notebook, entries_before: int, anchors_before: int) -> str:
+def message(book: Notebook, entries_before: int, anchors_before: int,
+            claims_changed: list[str] | None = None) -> str:
     """Write the commit message: what this commit adds to the record."""
     new = book.entries()[entries_before:]
     marks = book.anchors()[anchors_before:]
@@ -54,11 +56,14 @@ def message(book: Notebook, entries_before: int, anchors_before: int) -> str:
         subject = f"{new[0]['id']} to {new[-1]['id']}"
     elif marks:
         subject = f"Anchor after {marks[-1]['entries']} entries"
+    elif claims_changed:
+        subject = "Claims on " + ", ".join(claims_changed)
     else:
         subject = "Notebook record"
     lines = [f"{e['id']}  {e['hash'][:16]}  {e['title']}" for e in new]
     lines += [f"anchor {m['at']}  head {m['head'][:16]}  after {m['entries']} entries"
               for m in marks]
+    lines += [f"claims on {topic} changed" for topic in claims_changed or []]
     return subject + ("\n\n" + "\n".join(lines) if lines else "") + "\n"
 
 
@@ -105,6 +110,18 @@ def publish(book: Notebook, anchor: bool = False) -> dict[str, Any]:
         if not (path.read_text() if path.is_file() else "").startswith(text):
             raise JournalError(f"{name} no longer begins with the record already committed,"
                                " so it was changed or cut after it was published")
+    pushed_claims = git(root, "ls-tree", "--name-only", "HEAD", "claims/", check=False).stdout.split()
+    changed_claims = []
+    for name in pushed_claims:
+        path = root / name
+        text = committed(root, name)
+        if not (path.read_text() if path.is_file() else "").startswith(text):
+            raise JournalError(f"{name} no longer begins with the claims already committed,"
+                               " so it was changed or cut after it was published")
+    for path in sorted((root / "claims").glob("*.jsonl")) if (root / "claims").is_dir() else []:
+        name = f"claims/{path.name}"
+        if path.read_text() != committed(root, name):
+            changed_claims.append(path.stem)
     new = book.entries()[len(before["entries.jsonl"].splitlines()):]
     missing = unpushed([c for e in new for c in e.get("code") or []])
     if missing:
@@ -116,7 +133,7 @@ def publish(book: Notebook, anchor: bool = False) -> dict[str, Any]:
     fresh = git(root, "diff", "--cached", "--quiet", "--", *parts, check=False).returncode != 0
     if fresh:
         text = message(book, len(before["entries.jsonl"].splitlines()),
-                       len(before["anchors.jsonl"].splitlines()))
+                       len(before["anchors.jsonl"].splitlines()), changed_claims)
         git(root, "commit", "--quiet", "-m", text, "--", *parts)
     git(root, "push", "--quiet", REMOTE, "HEAD")
     return {"commit": git(root, "rev-parse", "HEAD").stdout.strip(), "committed": fresh,

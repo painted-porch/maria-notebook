@@ -15,6 +15,10 @@ and the answer is recorded exactly as if they had typed the command themselves:
 
 The same questions can be asked in a chat by an agent following the Maria skill; this module
 is the terminal form, for anyone keeping a notebook by hand.
+
+Every answer is recorded against the claim as it was shown: if another writer changes the
+claim while the person is answering, nothing is recorded, and the new version is shown and
+asked about instead.
 """
 
 from __future__ import annotations
@@ -117,17 +121,22 @@ def session(book: Notebook, topic: str, author: str, ask: Callable[[str], str] |
         say(f"nothing to review on {topic}.")
         return done
     say(f"{len(queue)} claim{'' if len(queue) == 1 else 's'} on {topic} to review.")
+    def show(cid: str) -> int:
+        """Show a claim and return the version shown, which every answer is checked against."""
+        for line in describe(book, topic, cid):
+            say(line)
+        return claims.version(claims.current(book, topic)[cid])
+
     try:
         for cid in queue:
             say()
-            for line in describe(book, topic, cid):
-                say(line)
+            shown = show(cid)
             while True:
                 choice = ANSWERS.get(ask(PROMPT).strip().lower())
                 try:
                     if choice == "agree":
                         note = ask("Note (optional): ").strip()
-                        claims.review(book, topic, cid, author=author, note=note or None)
+                        claims.review(book, topic, cid, author=author, note=note or None, shown=shown)
                         done["agreed"] += 1
                     elif choice in ("stronger", "weaker"):
                         current = claims.current(book, topic)[cid]
@@ -139,24 +148,23 @@ def session(book: Notebook, topic: str, author: str, ask: Callable[[str], str] |
                             say(f"  It is already the {'strongest' if choice == 'stronger' else 'weakest'}.")
                             continue
                         why = _required(ask, "Why? ")
-                        claims.revise(book, topic, cid, author=author, why=why, strength=new)
+                        claims.revise(book, topic, cid, author=author, why=why, strength=new,
+                                      shown=shown)
                         done["revised"] += 1
                         say("  Revised. Do you agree with it now?")
-                        for line in describe(book, topic, cid):
-                            say(line)
+                        shown = show(cid)
                         continue
                     elif choice == "change":
                         text = _required(ask, "New wording: ")
                         why = _required(ask, "Why? ")
-                        claims.revise(book, topic, cid, author=author, why=why, text=text)
+                        claims.revise(book, topic, cid, author=author, why=why, text=text, shown=shown)
                         done["revised"] += 1
                         say("  Revised. Do you agree with it now?")
-                        for line in describe(book, topic, cid):
-                            say(line)
+                        shown = show(cid)
                         continue
                     elif choice == "retire":
                         why = _required(ask, "Why does it no longer stand? ")
-                        claims.retire(book, topic, cid, author=author, why=why)
+                        claims.retire(book, topic, cid, author=author, why=why, shown=shown)
                         done["retired"] += 1
                     elif choice == "skip":
                         done["skipped"] += 1
@@ -166,6 +174,16 @@ def session(book: Notebook, topic: str, author: str, ask: Callable[[str], str] |
                         say("  Type a (agree), s (stronger), w (weaker), c (change), r (retire),"
                             " k (skip) or q (quit).")
                         continue
+                except claims.ClaimChanged:
+                    now = claims.current(book, topic)[cid]
+                    if now["status"] == "retired":
+                        say(f"  {cid} was retired while you were answering ({now['retired_why']});"
+                            " nothing was recorded for it.")
+                        break
+                    say("  It changed while you were answering, so nothing was recorded."
+                        " Here it is now:")
+                    shown = show(cid)
+                    continue
                 except JournalError as refused:
                     say(f"  refused: {refused}")
                     continue

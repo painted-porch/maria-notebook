@@ -318,7 +318,26 @@ def _write(book: Notebook, topic: str,
         return full
 
 
-def _live(state: dict[str, dict[str, Any]], topic: str, cid: str) -> dict[str, Any]:
+class ClaimChanged(JournalError):
+    """A claim changed after it was shown to the person answering, so the answer is not recorded."""
+
+
+def version(claim: dict[str, Any]) -> int:
+    """Return a claim's version: the number of the last event in its topic's log that touched it."""
+    return int(claim["events"][-1])
+
+
+def _live(state: dict[str, dict[str, Any]], topic: str, cid: str,
+          shown: int | None = None) -> dict[str, Any]:
+    """
+    Return a claim that can still be acted on, refusing a missing or retired one.
+
+    With ``shown``, the version the person answering was shown, a claim that has changed since
+    is refused with ClaimChanged, so an answer is never recorded against words they did not see.
+    """
+    if shown is not None and (cid not in state or version(state[cid]) != shown):
+        raise ClaimChanged(f"{topic} {cid} changed after it was shown, so the answer was not"
+                           " recorded")
     claim = state.get(cid)
     if claim is None:
         raise JournalError(f"the topic {topic!r} has no claim {cid}")
@@ -414,7 +433,7 @@ def add_background(book: Notebook, topic: str, text: str, source: str, author: s
 
 
 def revise(book: Notebook, topic: str, cid: str, author: str, why: str,
-           **changes: Any) -> dict[str, Any]:
+           shown: int | None = None, **changes: Any) -> dict[str, Any]:
     """
     Change a claim, keeping the old version in the log; any review is cleared.
 
@@ -424,6 +443,9 @@ def revise(book: Notebook, topic: str, cid: str, author: str, why: str,
         Any of ``text``, ``strength``, ``supporting`` (the entries for it), ``against``,
         ``role``, ``doubt`` and ``wording`` for a claim, or ``text``, ``source`` and ``role``
         for a background fact; None leaves a field as it is.
+    shown : int, optional
+        The claim's version (``version``) when the person asked for this change saw it; if the
+        claim has changed since, the revision is refused with ClaimChanged.
     """
     _check_topic(book, topic)
     if not why.strip():
@@ -443,7 +465,7 @@ def revise(book: Notebook, topic: str, cid: str, author: str, why: str,
             _check_evidence(book, topic, wanted["for"], "--for")
         if "against" in wanted:
             _check_evidence(book, topic, wanted["against"], "--against")
-        claim = _live(state, topic, cid)
+        claim = _live(state, topic, cid, shown)
         wrong = set(wanted) - set(REVISABLE[claim["kind"]])
         if wrong:
             raise JournalError(f"{cid} is a {claim['kind']}, which has no "
@@ -469,12 +491,18 @@ def adopt(book: Notebook, topic: str, cid: str, author: str) -> dict[str, Any]:
     return _write(book, topic, make)
 
 
-def review(book: Notebook, topic: str, cid: str, author: str, note: str | None = None) -> dict[str, Any]:
-    """Record that a person has reviewed an adopted claim as it now stands."""
+def review(book: Notebook, topic: str, cid: str, author: str, note: str | None = None,
+           shown: int | None = None) -> dict[str, Any]:
+    """
+    Record that a person has reviewed an adopted claim as it now stands.
+
+    With ``shown``, the claim's version (``version``) when the person saw it, a claim that has
+    changed since is refused with ClaimChanged rather than recorded as agreed.
+    """
     _check_topic(book, topic)
 
     def make(state: dict[str, dict[str, Any]]) -> dict[str, Any]:
-        claim = _live(state, topic, cid)
+        claim = _live(state, topic, cid, shown)
         if claim["status"] != "adopted":
             raise JournalError(f"{topic} {cid} is a draft; it is reviewed once it has been adopted")
         event: dict[str, Any] = {"action": "review", "claim": cid, "author": author}
@@ -485,14 +513,20 @@ def review(book: Notebook, topic: str, cid: str, author: str, note: str | None =
     return _write(book, topic, make)
 
 
-def retire(book: Notebook, topic: str, cid: str, author: str, why: str) -> dict[str, Any]:
-    """Retire a claim for good, with the reason; it stays in the log and the listing's history."""
+def retire(book: Notebook, topic: str, cid: str, author: str, why: str,
+           shown: int | None = None) -> dict[str, Any]:
+    """
+    Retire a claim for good, with the reason; it stays in the log and the listing's history.
+
+    With ``shown``, the claim's version (``version``) when the person saw it, a claim that has
+    changed since is refused with ClaimChanged.
+    """
     _check_topic(book, topic)
     if not why.strip():
         raise JournalError("retiring a claim needs a reason (--why)")
 
     def make(state: dict[str, dict[str, Any]]) -> dict[str, Any]:
-        _live(state, topic, cid)
+        _live(state, topic, cid, shown)
         return {"action": "retire", "claim": cid, "author": author, "why": why.strip()}
 
     return _write(book, topic, make)

@@ -571,3 +571,75 @@ class TestStagingLeavesNothing:
         with pytest.raises(journal.JournalError, match="being restored"):
             store.restore(book, folder, ["M-0004"], aside=runs / "y.csv")
         assert not (runs / "y.csv").exists() and (runs / "z.csv").read_text() == "edited\n"
+
+
+class Meddler(Script):
+    """A script during which another writer changes C1 just before a given prompt returns."""
+
+    def __init__(self, answers: list[str], book: journal.Notebook, at: str, change) -> None:
+        super().__init__(answers)
+        self.book, self.at, self.change, self.done = book, at, change, False
+
+    def ask(self, prompt: str) -> str:
+        answer = super().ask(prompt)
+        if not self.done and prompt.startswith(self.at):
+            self.done = True
+            self.change(self.book)
+        return answer
+
+
+def meddle(book: journal.Notebook, answers: list[str], at: str, change) -> tuple[dict[str, int], Script]:
+    script = Meddler(answers, book, at, change)
+    done = review.session(book, "kinetics", author="Jane Doe", ask=script.ask, say=script.say)
+    return done, script
+
+
+def reword(book: journal.Notebook) -> None:
+    claims.revise(book, "kinetics", "C1", author="Other", why="meanwhile", text="Opposite claim.")
+
+
+class TestAnswersMatchWhatWasShown:
+    """An answer is recorded only for the claim as the person saw it (from Codex on 3e61add)."""
+
+    def test_agreeing_to_a_claim_changed_meanwhile_is_not_recorded(self, book: journal.Notebook) -> None:
+        """If C1 is reworded while the note is typed, the agreement is not put on the new words."""
+        meddle(book, ["a", "fine", "k", "k"], "Note", reword)
+        assert claims.current(book, "kinetics")["C1"]["reviewed_by"] is None
+
+    def test_the_changed_claim_is_shown_and_asked_again(self, book: journal.Notebook) -> None:
+        """The person is told it changed, sees the new words, and can agree to those."""
+        _, script = meddle(book, ["a", "fine", "a", "ok", "k"], "Note", reword)
+        state = claims.current(book, "kinetics")["C1"]
+        assert "Opposite claim." in "\n".join(script.said) and "changed" in "\n".join(script.said)
+        assert state["reviewed_by"] == "Jane Doe" and state["text"] == "Opposite claim."
+
+    def test_a_revision_is_refused_if_the_claim_changed_meanwhile(self, book: journal.Notebook) -> None:
+        """Weakening a claim someone else just reworded does not weaken the new words unseen."""
+        meddle(book, ["w", "too strong", "k", "k"], "Why", reword)
+        state = claims.current(book, "kinetics")["C1"]
+        assert state["text"] == "Opposite claim." and state["strength"] == "suggests"
+
+    def test_new_wording_is_refused_if_the_claim_changed_meanwhile(self, book: journal.Notebook) -> None:
+        """A rewording typed against the old words does not overwrite another writer's change."""
+        meddle(book, ["c", "My wording.", "better", "k", "k"], "Why", reword)
+        assert claims.current(book, "kinetics")["C1"]["text"] == "Opposite claim."
+
+    def test_a_retirement_is_refused_if_the_claim_changed_meanwhile(self, book: journal.Notebook) -> None:
+        """Retiring is for the claim as shown; a reworded claim is shown again instead."""
+        meddle(book, ["r", "wrong", "k", "k"], "Why does", reword)
+        assert claims.current(book, "kinetics")["C1"]["status"] == "adopted"
+
+    def test_a_claim_retired_meanwhile_is_passed_over(self, book: journal.Notebook) -> None:
+        """If another writer retires C1 mid-answer, the session says so and moves to C2."""
+        def gone(nb: journal.Notebook) -> None:
+            claims.retire(nb, "kinetics", "C1", author="Other", why="superseded")
+        done, script = meddle(book, ["a", "fine", "a", ""], "Note", gone)
+        assert "retired" in "\n".join(script.said) and done["agreed"] == 1
+        assert claims.current(book, "kinetics")["C2"]["reviewed_by"] == "Jane Doe"
+
+    def test_the_write_functions_check_the_version_seen(self, book: journal.Notebook) -> None:
+        """claims.review with an out-of-date version refuses under the lock."""
+        shown = claims.version(claims.current(book, "kinetics")["C1"])
+        reword(book)
+        with pytest.raises(claims.ClaimChanged):
+            claims.review(book, "kinetics", "C1", author="Jane Doe", shown=shown)

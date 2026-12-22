@@ -13,9 +13,10 @@ drafted claim, a review an adopted one, and so on), so a log that was edited, cu
 written by hand is reported, never silently believed. ``maria publish`` pushes the logs and
 refuses to push one whose published lines were changed.
 
-The intended division of labour (decided for the first notebook on 2026-12-21): an agent
-drafts claims from the entries and adopts them; a person reviews them. Maria records who did
-each step but has no user accounts, so it cannot prove who typed a name.
+The intended division of labour: an agent drafts claims from the entries and adopts them,
+and someone else reviews them, a separate agent that has not seen the drafter's reasoning or
+a person. Maria records who did each step but has no user accounts, so it cannot prove who
+typed a name.
 
 Claims are numbered per topic: ``C1``, ``C2`` for claims and ``B1``, ``B2`` for background
 facts. A claim may also carry a story role, the doubt it answers and the wording its strength
@@ -514,7 +515,8 @@ def adopt(book: Notebook, topic: str, cid: str, author: str) -> dict[str, Any]:
 def review(book: Notebook, topic: str, cid: str, author: str, note: str | None = None,
            shown: Shown | None = None) -> dict[str, Any]:
     """
-    Record that a person has reviewed an adopted claim as it now stands.
+    Record that a reviewer (a person, or an agent other than the drafter) has reviewed an
+    adopted claim as it now stands.
 
     With ``shown``, what the person was shown (``version``), a claim that has changed since,
     or has new evidence beside it, is refused with ClaimChanged rather than recorded as agreed.

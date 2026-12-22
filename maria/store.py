@@ -31,6 +31,7 @@ keeper's machine) are neither sent nor expected in the storage.
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import hashlib
 import hmac
@@ -646,6 +647,11 @@ def restore(book: Notebook, storage: Storage, ids: list[str] | None,
             names.add(target.name)
             moves.append((Path(rec["path"]), target))
     targets = {Path(rec["path"]).resolve() for rec in missing + changed}
+    if aside is not None and changed:
+        clash = [t for t in targets if t == aside or t in aside.parents]
+        if clash:
+            raise JournalError(f"--aside {aside} is, or lies inside, {clash[0]}, which is being"
+                               " restored; nothing was moved or restored. Choose another --aside folder")
     for _, target in moves:
         if target.resolve() in targets:
             raise JournalError(f"{target} is also being restored, so a changed file moved there would"
@@ -656,6 +662,26 @@ def restore(book: Notebook, storage: Storage, ids: list[str] | None,
     umask = os.umask(0)
     os.umask(umask)
     staged: list[tuple[Path, str]] = []
+    made: list[Path] = []
+
+    def clean_up() -> None:
+        """Remove every staged copy and every folder this restore created, newest first."""
+        for _, temp in staged:
+            Path(temp).unlink(missing_ok=True)
+        for folder in reversed(made):
+            with contextlib.suppress(OSError):
+                folder.rmdir()
+
+    def make_folders(folder: Path) -> None:
+        """Create ``folder`` and any missing parents, remembering each one created."""
+        missing_parents = []
+        while not os.path.lexists(folder):
+            missing_parents.append(folder)
+            folder = folder.parent
+        for new in reversed(missing_parents):
+            new.mkdir()
+            made.append(new)
+
     try:
         for rec in missing + changed:
             body = storage.get(key(rec["sha256"]))
@@ -667,30 +693,34 @@ def restore(book: Notebook, storage: Storage, ids: list[str] | None,
                                    " its fingerprint; nothing was restored")
             path = Path(rec["path"])
             mode = path.stat().st_mode & 0o777 if path.is_file() else 0o666 & ~umask
-            path.parent.mkdir(parents=True, exist_ok=True)
+            make_folders(path.parent)
             handle, temp = tempfile.mkstemp(dir=path.parent, prefix=".partial-")
+            staged.append((path, temp))
             with os.fdopen(handle, "wb") as sink:
                 sink.write(body)
             os.chmod(temp, mode)
-            staged.append((path, temp))
             del body
+    except OSError as exc:
+        clean_up()
+        raise JournalError(f"could not stage the restored copies ({exc}); nothing was restored") from exc
     except BaseException:
-        for _, temp in staged:
-            Path(temp).unlink(missing_ok=True)
+        clean_up()
         raise
     done_paths: list[str] = []
     try:
         for source, target in moves:
-            target.parent.mkdir(parents=True, exist_ok=True)
+            make_folders(target.parent)
             shutil.move(str(source), str(target))
             done_paths.append(f"moved {source} to {target}")
         for path, temp in staged:
             os.replace(temp, path)
             done_paths.append(f"restored {path}")
-    except OSError as exc:
+    except BaseException as exc:
         for _, temp in staged:
             Path(temp).unlink(missing_ok=True)
-        raise JournalError(f"restoring stopped part way ({exc}); done so far: "
-                           + ("; ".join(done_paths) or "nothing")) from exc
+        if isinstance(exc, OSError):
+            raise JournalError(f"restoring stopped part way ({exc}); done so far: "
+                               + ("; ".join(done_paths) or "nothing")) from exc
+        raise
     return {"restored": len(staged), "intact": len(intact), "moved_aside": len(moves),
             "kept_local": len(kept)}

@@ -485,3 +485,89 @@ class TestFinalReview:
         assert cli.main(["--notebook", str(book.root), "restore", "M-0004"]) == 1
         out = capsys.readouterr()
         assert "b.csv" in out.out + out.err and "still does not verify" in out.err
+
+
+class TestStagingLeavesNothing:
+    """A refused or interrupted restore leaves no temporary files and no new folders."""
+
+    @pytest.fixture
+    def deep(self, book: journal.Notebook, tmp_path: Path) -> tuple[journal.Notebook, store.Folder, Path]:
+        """An entry with a file in a nested folder and two beside it, all stored."""
+        runs = tmp_path / "runs"
+        (runs / "deep" / "new").mkdir(parents=True)
+        for name, text in (("deep/new/x.csv", "x\n"), ("y.csv", "y\n"), ("z.csv", "z\n")):
+            (runs / name).write_text(text)
+        book.add({"title": "Nested", "results": "r"}, author="J", topics=["kinetics"],
+                 data=[runs / "deep" / "new" / "x.csv", runs / "y.csv", runs / "z.csv"], no_code="h")
+        share = tmp_path / "share"
+        share.mkdir()
+        folder = store.Folder(share)
+        store.store(book, folder)
+        return book, folder, runs
+
+    def leftovers(self, runs: Path) -> list[str]:
+        return sorted(str(p.relative_to(runs)) for p in runs.rglob("*") if p.name.startswith(".partial-"))
+
+    def test_a_refusal_removes_the_folders_staging_created(
+            self, deep: tuple[journal.Notebook, store.Folder, Path]) -> None:
+        """Folders made for a staged copy are removed again when a later copy is refused."""
+        book, folder, runs = deep
+        (runs / "deep" / "new" / "x.csv").unlink()
+        (runs / "deep" / "new").rmdir()
+        (runs / "deep").rmdir()
+        (runs / "y.csv").unlink()
+        (folder.path / "sha256" / hashlib.sha256(b"y\n").hexdigest()).unlink()
+        with pytest.raises(journal.JournalError):
+            store.restore(book, folder, ["M-0004"])
+        assert not (runs / "deep").exists() and self.leftovers(runs) == []
+
+    def test_a_write_error_while_staging_is_a_refusal_and_leaves_nothing(
+            self, deep: tuple[journal.Notebook, store.Folder, Path],
+            monkeypatch: pytest.MonkeyPatch) -> None:
+        """If writing a staged copy fails (a full disk), the refusal cleans up every staged copy."""
+        import os
+
+        book, folder, runs = deep
+        (runs / "y.csv").unlink()
+        (runs / "z.csv").unlink()
+        real = os.chmod
+        calls = []
+
+        def chmod(path: str, mode: int) -> None:
+            calls.append(path)
+            if len(calls) == 2:
+                raise OSError(28, "No space left on device")
+            real(path, mode)
+
+        monkeypatch.setattr(os, "chmod", chmod)
+        with pytest.raises(journal.JournalError, match="No space left"):
+            store.restore(book, folder, ["M-0004"])
+        assert self.leftovers(runs) == [] and not (runs / "y.csv").exists()
+
+    def test_an_interrupt_while_replacing_cleans_up_the_staged_copies(
+            self, deep: tuple[journal.Notebook, store.Folder, Path],
+            monkeypatch: pytest.MonkeyPatch) -> None:
+        """Ctrl-C in the last step leaves no temporary files behind."""
+        import os
+
+        book, folder, runs = deep
+        (runs / "y.csv").unlink()
+        (runs / "z.csv").unlink()
+
+        def replace(src: str, dst: str) -> None:
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(os, "replace", replace)
+        with pytest.raises(KeyboardInterrupt):
+            store.restore(book, folder, ["M-0004"])
+        assert self.leftovers(runs) == []
+
+    def test_an_aside_folder_at_a_path_being_restored_is_refused(
+            self, deep: tuple[journal.Notebook, store.Folder, Path]) -> None:
+        """--aside must not be, or lie inside, a path a file is restored to."""
+        book, folder, runs = deep
+        (runs / "y.csv").unlink()
+        (runs / "z.csv").write_text("edited\n")
+        with pytest.raises(journal.JournalError, match="being restored"):
+            store.restore(book, folder, ["M-0004"], aside=runs / "y.csv")
+        assert not (runs / "y.csv").exists() and (runs / "z.csv").read_text() == "edited\n"

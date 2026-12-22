@@ -203,7 +203,7 @@ def verify(book: Notebook, entries: list[dict[str, Any]]) -> list[str]:
     """
     Check every synthesis entry against the claims log it sealed.
 
-    For each synthesis: its record is whole; the topic's claims log has a line at
+    No label entry may name a synthesis. For each synthesis: its record is whole; the topic's claims log has a line at
     ``log_seq`` with exactly ``log_hash``; that line was the last when the synthesis was
     written (its entry count is below the synthesis's number, and the next line's is not);
     replaying the log up to it gives exactly the sealed claims, every field; every sealed
@@ -226,6 +226,14 @@ def verify(book: Notebook, entries: list[dict[str, Any]]) -> list[str]:
     found = syntheses(entries)
     if not found:
         return problems
+    sealed_ids = {e.get("id") for e in found}
+    for entry in entries:
+        lab = entry.get("labels") if entry.get("kind") == "label" else None
+        named = lab.get("entries") if isinstance(lab, dict) else None
+        for target in named if isinstance(named, list) else []:
+            if target in sealed_ids:
+                problems.append(f"{entry.get('id')}: labels {target}, a synthesis, but a seal belongs"
+                                " to exactly the topic it sealed")
     last: dict[str, str] = {}
     logs: dict[str, list[dict[str, Any]]] = {}
     for entry in found:

@@ -655,8 +655,8 @@ class Notebook:
         Raises
         ------
         JournalError
-            When an entry does not exist, the topic is unknown (or already
-            started, with ``new``), or a removal names an entry without it.
+            When an entry does not exist or is a synthesis, the topic is unknown
+            (or already started, with ``new``), or a removal names an entry without it.
         """
         with self._locked():
             entries = self.entries()
@@ -666,6 +666,13 @@ class Notebook:
             missing = [i for i in ids if i not in known]
             if missing:
                 raise JournalError(f"no such entries: {missing}")
+            sealed = [e["id"] for e in entries if e["id"] in ids and e["kind"] == "synthesis"]
+            if sealed:
+                raise JournalError(f"{', '.join(sealed)} {'is a synthesis' if len(sealed) == 1 else 'are syntheses'},"
+                                   " and a seal belongs to exactly the topic it sealed: the chain"
+                                   " of seals that supersede each other depends on it, so its"
+                                   " topics are never added or taken off. Label the other entries"
+                                   " without it")
             self._check_topics(entries, [] if new else [topic], [topic] if new else [],
                                start_hint="--new")
             held = self.topics_of(entries)

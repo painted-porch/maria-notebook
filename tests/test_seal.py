@@ -216,6 +216,32 @@ class TestSnapshot:
             claims.add(ready, "kinetics", "x", strength="may", supporting=[entry["id"]], author="A")
 
 
+class TestLabels:
+    """A seal belongs to exactly the topic it sealed, so no label may add or remove a topic."""
+
+    @pytest.mark.parametrize("topic, new, remove", [
+        ("imaging", False, False), ("enzymes", True, False), ("kinetics", False, True)])
+    def test_label_refuses_a_synthesis(self, ready: journal.Notebook, topic: str, new: bool,
+                                       remove: bool) -> None:
+        """Adding a topic, starting one, or taking the sealed topic off are all refused."""
+        entry = seal.seal(ready, "kinetics", "AAMAS 2027", author="J")
+        with pytest.raises(journal.JournalError, match="belongs to exactly the topic it sealed"):
+            ready.label(topic, ["M-0002", entry["id"]], author="J", new=new, remove=remove)
+        assert ready.entries()[-1]["id"] == entry["id"]
+
+    def test_a_hand_written_label_of_a_synthesis_is_reported(self, ready: journal.Notebook) -> None:
+        """A well-hashed label written around the command is caught by verify, naming both."""
+        entry = seal.seal(ready, "kinetics", "AAMAS 2027", author="J")
+        with ready._locked():
+            label = ready._append_locked(
+                {"kind": "label", "title": "Forged", "labels": {"topic": "kinetics",
+                                                                "entries": [entry["id"]],
+                                                                "remove": True},
+                 "data": [], "refs": [], "topics": []}, "Forger", verified=True)
+        assert any(entry["id"] in p and "belongs to exactly the topic it sealed" in p
+                   for p in problems_of(ready, label["id"]))
+
+
 class TestSupersedes:
     """Each seal names the topic's previous synthesis; topics chain separately."""
 

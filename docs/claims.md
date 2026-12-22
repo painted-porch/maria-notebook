@@ -152,6 +152,7 @@ The page of M-0008 shows the claims it sealed and "Superseded by M-0010".
 
 `maria verify` checks every seal: the claims log still has the sealed line with the same hash, that line was the last one when the seal was written, replaying the log up to it gives exactly the sealed claims, every sealed claim had been reviewed, and the seal names the topic's previous seal (or none, for the first).
 A seal cannot be corrected with `maria correct`, and it cannot be cited as evidence for a claim; to change what is sealed, change the claims and seal again.
+A seal belongs to exactly the topic it sealed, because the chain of seals that supersede each other depends on it, so `maria label` refuses to add a topic to a seal or take one off, and `maria verify` reports a label written by hand that names one.
 
 ## For other tools
 

@@ -53,7 +53,7 @@ or directly:
 maria claim review kinetics C1 --note "agreed; repeat with a second extract before saying more"
 ```
 
-An agent keeping the notebook does the same in a chat: it puts each adopted claim to the person and records only the answer they give (see the [Maria skill](../skills/maria/SKILL.md)).
+When an agent keeps the notebook, the [Maria skill](../skills/maria/SKILL.md) has a second, separate agent review the claims the first one adopted, and asks the person only when the two disagree.
 
 Later a second extract gives the same result, so the claim is strengthened, with the reason:
 
@@ -83,7 +83,8 @@ The optional story fields cost nothing to leave out, and they help anyone who la
 
 A claim starts as a **draft**.
 Whoever drafts it, usually an AI agent that has read every entry on the topic, **adopts** it when it is ready to stand behind.
-Someone other than the drafter then **reviews** it: a separate AI agent that has not seen the drafter's reasoning, or a person. A claim may be reviewed again later, for example to confirm it still stands after new entries.
+Someone other than the drafter then **reviews** it: a separate AI agent that has not seen the drafter's reasoning, or a person.
+A claim may be reviewed again later, for example to confirm it still stands after new entries.
 Any **revision** needs a reason and sends the claim back for review.
 A claim that no longer stands is **retired** with the reason; it stays in the log and appears with `maria claims <topic> --all`.
 

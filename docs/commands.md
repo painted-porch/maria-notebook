@@ -76,8 +76,8 @@ Changes a claim; the old version stays in the log and any review is cleared.
 
 ### `maria claim adopt TOPIC ID`, `maria claim review TOPIC ID [--note TEXT]`, `maria claim retire TOPIC ID --why REASON`
 
-Adopt a drafted claim; record that a person reviewed an adopted claim as it now stands; retire a claim for good, with the reason.
-Each takes `--author NAME` (default: the notebook's owner).
+Adopt a drafted claim; record that a reviewer (a person, or an agent other than the one that drafted it) reviewed an adopted claim as it now stands; retire a claim for good, with the reason.
+Each takes `--author NAME` (default: the notebook's owner), so an agent should always name itself.
 
 ### `maria review TOPIC [--author NAME]`
 

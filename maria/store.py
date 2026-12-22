@@ -546,6 +546,20 @@ def check(book: Notebook, storage: Storage, keep_local: Iterable[Path] = ()) -> 
     return problems
 
 
+def _writable(folder: Path, who: str) -> None:
+    """Refuse unless ``folder`` exists as a writable folder, or could be created as one."""
+    probe = folder
+    while not os.path.lexists(probe):
+        if probe.parent == probe:
+            break
+        probe = probe.parent
+    if not probe.is_dir():
+        raise JournalError(f"{who}: {probe} is not a folder, so {folder} cannot be written;"
+                           " nothing was moved or restored")
+    if not os.access(probe, os.W_OK | os.X_OK):
+        raise JournalError(f"{who}: {probe} cannot be written to; nothing was moved or restored")
+
+
 def restore(book: Notebook, storage: Storage, ids: list[str] | None,
             aside: Path | None = None, keep_local: Iterable[Path] = ()) -> dict[str, int]:
     """
@@ -567,19 +581,22 @@ def restore(book: Notebook, storage: Storage, ids: list[str] | None,
     aside : Path | None
         A folder to move changed files into, so their newer contents are kept.
     keep_local : iterable of Path
-        Files never sent to storage, which therefore cannot be restored from it.
+        Files never sent to storage, which therefore cannot be restored and are skipped.
 
     Returns
     -------
     dict[str, int]
-        ``restored``, ``intact`` and ``moved_aside``.
+        ``restored``, ``intact``, ``moved_aside`` and ``kept_local`` (files kept on the
+        keeper's machine only, which storage never holds and which are skipped).
 
     Raises
     ------
     JournalError
-        When an entry does not exist, a file was changed and no ``aside`` folder is given, a
-        file in ``aside`` already has that name, or a copy is missing from storage or does
-        not match its fingerprint. Nothing is written in any of these cases.
+        When an entry does not exist, a folder stands where a file belongs, a file was
+        changed and no ``aside`` folder is given, ``aside`` is not a folder or already has
+        that name, a folder to write into is blocked or not writable, or a copy is missing
+        from storage or does not match its fingerprint. Nothing is written in any of these
+        cases; an error from the system part way through is reported with what was done.
     """
     entries = book.entries()
     known = {e["id"]: e for e in entries}
@@ -592,12 +609,17 @@ def restore(book: Notebook, storage: Storage, ids: list[str] | None,
         for data in entry.get("data") or []:
             wanted.setdefault(data["path"], {**data, "entry": entry["id"]})
     keep = list(keep_local)
-    intact, missing, changed = [], [], []
+    intact, missing, changed, kept = [], [], [], []
     for path_text, rec in wanted.items():
         path = Path(path_text)
-        if not path.exists():
+        if _kept(path_text, keep):
+            kept.append(rec)
+        elif path.is_dir():
+            raise JournalError(f"{rec['entry']}: a folder now stands at {path}, where a recorded data"
+                               " file belongs; move it, then restore")
+        elif not os.path.lexists(path):
             missing.append(rec)
-        elif hashlib.sha256(path.read_bytes()).hexdigest() == rec["sha256"]:
+        elif path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == rec["sha256"]:
             intact.append(rec)
         else:
             changed.append(rec)
@@ -607,21 +629,23 @@ def restore(book: Notebook, storage: Storage, ids: list[str] | None,
                            + "; nothing was overwritten. Name a folder to keep the changed"
                            " versions in with --aside DIR, and they are moved there first")
     moves: list[tuple[Path, Path]] = []
-    if aside is not None:
+    if aside is not None and changed:
         aside = Path(aside).expanduser().resolve()
+        if os.path.lexists(aside) and not aside.is_dir():
+            raise JournalError(f"--aside {aside} is not a folder; nothing was moved or restored")
+        _writable(aside, "--aside")
         names: set[str] = set()
         for rec in changed:
             target = aside / Path(rec["path"]).name
-            if target.exists() or target.name in names:
+            if os.path.lexists(target) or target.name in names:
                 raise JournalError(f"{target} already exists; nothing was moved or restored."
                                    " Choose another --aside folder")
             names.add(target.name)
             moves.append((Path(rec["path"]), target))
-    bodies: list[tuple[Path, bytes]] = []
     for rec in missing + changed:
-        if _kept(rec["path"], keep):
-            raise JournalError(f"{rec['entry']}: {rec['path']} is kept on the keeper's machine only,"
-                               " so storage has no copy to restore")
+        _writable(Path(rec["path"]).parent, rec["entry"])
+    bodies: list[tuple[Path, bytes, int | None]] = []
+    for rec in missing + changed:
         body = storage.get(key(rec["sha256"]))
         if body is None:
             raise JournalError(f"{rec['entry']}: storage {storage.name} has no copy of {rec['path']};"
@@ -629,14 +653,27 @@ def restore(book: Notebook, storage: Storage, ids: list[str] | None,
         if hashlib.sha256(body).hexdigest() != rec["sha256"]:
             raise JournalError(f"{rec['entry']}: the stored copy of {rec['path']} does not match its"
                                " fingerprint; nothing was restored")
-        bodies.append((Path(rec["path"]), body))
-    for source, target in moves:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(source, target)
-    for path, body in bodies:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        handle, temp = tempfile.mkstemp(dir=path.parent, prefix=".partial-")
-        with os.fdopen(handle, "wb") as sink:
-            sink.write(body)
-        os.replace(temp, path)
-    return {"restored": len(bodies), "intact": len(intact), "moved_aside": len(moves)}
+        path = Path(rec["path"])
+        mode = path.stat().st_mode & 0o777 if path.is_file() else None
+        bodies.append((path, body, mode))
+    umask = os.umask(0)
+    os.umask(umask)
+    done_paths: list[str] = []
+    try:
+        for source, target in moves:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(source, target)
+            done_paths.append(f"moved {source} to {target}")
+        for path, body, mode in bodies:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            handle, temp = tempfile.mkstemp(dir=path.parent, prefix=".partial-")
+            with os.fdopen(handle, "wb") as sink:
+                sink.write(body)
+            os.chmod(temp, mode if mode is not None else 0o666 & ~umask)
+            os.replace(temp, path)
+            done_paths.append(f"restored {path}")
+    except OSError as exc:
+        raise JournalError(f"restoring stopped part way ({exc}); done so far: "
+                           + ("; ".join(done_paths) or "nothing")) from exc
+    return {"restored": len(bodies), "intact": len(intact), "moved_aside": len(moves),
+            "kept_local": len(kept)}

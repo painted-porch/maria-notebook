@@ -8,8 +8,8 @@ and the answer is recorded exactly as if they had typed the command themselves:
 
 - **agree**: a review, with an optional note;
 - **stronger** or **weaker**: the strength moves one step on the ladder, with the person's
-  reason, and the new version is recorded as reviewed;
-- **change**: new wording, with the reason, recorded as reviewed;
+  reason, and the person is then asked about the new version;
+- **change**: new wording, with the reason, and the person is then asked about it;
 - **retire**: the claim is retired, with the reason;
 - **skip** or **quit**.
 
@@ -25,9 +25,11 @@ from typing import Any
 from maria import claims
 from maria.journal import JournalError, Notebook
 
-#: The answers a person can give, by the letter they type.
+#: The answers a person can give: the letter they type, or the whole word.
 ANSWERS = {"a": "agree", "s": "stronger", "w": "weaker", "c": "change", "r": "retire",
            "k": "skip", "q": "quit"}
+ANSWERS.update({word: word for word in set(ANSWERS.values())})
+ANSWERS.update({"weaken": "weaker", "strengthen": "stronger"})
 PROMPT = "Agree? [a]gree, [s]tronger, [w]eaker, [c]hange, [r]etire, s[k]ip, [q]uit: "
 
 
@@ -101,6 +103,10 @@ def session(book: Notebook, topic: str, author: str, ask: Callable[[str], str] |
     """
     ask = ask or (lambda prompt: input(prompt))
     say = say or print
+    problems = book.verify(require_data=False)
+    if problems:
+        raise JournalError("the record does not verify, so no review could be recorded: "
+                           + "; ".join(problems))
     done = {"agreed": 0, "revised": 0, "retired": 0, "skipped": 0}
     queue = waiting(book, topic)
     drafts = sum(1 for c in claims.current(book, topic).values() if c["status"] == "draft")
@@ -117,7 +123,7 @@ def session(book: Notebook, topic: str, author: str, ask: Callable[[str], str] |
             for line in describe(book, topic, cid):
                 say(line)
             while True:
-                choice = ANSWERS.get(ask(PROMPT).strip().lower()[:1])
+                choice = ANSWERS.get(ask(PROMPT).strip().lower())
                 try:
                     if choice == "agree":
                         note = ask("Note (optional): ").strip()
@@ -134,15 +140,20 @@ def session(book: Notebook, topic: str, author: str, ask: Callable[[str], str] |
                             continue
                         why = _required(ask, "Why? ")
                         claims.revise(book, topic, cid, author=author, why=why, strength=new)
-                        claims.review(book, topic, cid, author=author, note=f"revised in review: {why}")
-                        say(f"  now {new.replace('-', ' ')}.")
                         done["revised"] += 1
+                        say("  Revised. Do you agree with it now?")
+                        for line in describe(book, topic, cid):
+                            say(line)
+                        continue
                     elif choice == "change":
                         text = _required(ask, "New wording: ")
                         why = _required(ask, "Why? ")
                         claims.revise(book, topic, cid, author=author, why=why, text=text)
-                        claims.review(book, topic, cid, author=author, note=f"revised in review: {why}")
                         done["revised"] += 1
+                        say("  Revised. Do you agree with it now?")
+                        for line in describe(book, topic, cid):
+                            say(line)
+                        continue
                     elif choice == "retire":
                         why = _required(ask, "Why does it no longer stand? ")
                         claims.retire(book, topic, cid, author=author, why=why)
@@ -152,12 +163,13 @@ def session(book: Notebook, topic: str, author: str, ask: Callable[[str], str] |
                     elif choice == "quit":
                         return done
                     else:
-                        say("  Type a, s, w, c, r, k or q.")
+                        say("  Type a (agree), s (stronger), w (weaker), c (change), r (retire),"
+                            " k (skip) or q (quit).")
                         continue
                 except JournalError as refused:
                     say(f"  refused: {refused}")
                     continue
                 break
-    except EOFError:
+    except (EOFError, KeyboardInterrupt):
         say()
     return done

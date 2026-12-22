@@ -50,6 +50,7 @@ import argparse
 import functools
 import http.server
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -430,8 +431,8 @@ def main(argv: list[str] | None = None) -> int:
             done = review.session(book, args.topic, author=author)
             print(", ".join(f"{n} {what}" for what, n in done.items()))
         elif args.command == "restore":
-            problems = [p for p in book.verify(require_data=False)
-                        if "data file" not in p]
+            fixable = re.compile(r"M-\d{4,}: data file (changed since it was recorded|missing): ")
+            problems = [p for p in book.verify() if not fixable.match(p)]
             for problem in problems:
                 print(problem)
             if problems:
@@ -442,7 +443,9 @@ def main(argv: list[str] | None = None) -> int:
                                  aside=Path(args.aside) if args.aside else None,
                                  keep_local=hosting["keep_local"])
             print(f"restored {_count(done['restored'], 'data file')}; {done['intact']} intact"
-                  + (f"; {done['moved_aside']} changed moved to {args.aside}" if done["moved_aside"] else ""))
+                  + (f"; {done['moved_aside']} changed moved to {args.aside}" if done["moved_aside"] else "")
+                  + (f"; {done['kept_local']} kept on this machine only, not in storage"
+                     if done["kept_local"] else ""))
         elif args.command == "claims":
             _claims(book, args)
         elif args.command == "store":

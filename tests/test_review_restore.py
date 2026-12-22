@@ -82,7 +82,7 @@ class TestReview:
 
     def test_stronger_revises_then_records_the_review(self, book: journal.Notebook) -> None:
         """'Stronger' moves the strength one step up, with the reason, and the new version is reviewed."""
-        run(book, ["s", "two extracts agree", "k"])
+        run(book, ["s", "two extracts agree", "a", "", "k"])
         state = claims.current(book, "kinetics")["C1"]
         assert state["strength"] == "indicates" and state["reviewed_by"] == "Jane Doe"
         revision = [e for e in claims.events(book, "kinetics") if e["action"] == "revise"][-1]
@@ -90,12 +90,12 @@ class TestReview:
 
     def test_weaker_moves_one_step_down(self, book: journal.Notebook) -> None:
         """'Weaker' moves the strength one step down."""
-        run(book, ["w", "one run only", "k"])
+        run(book, ["w", "one run only", "k", "k"])
         assert claims.current(book, "kinetics")["C1"]["strength"] == "consistent-with"
 
     def test_change_rewrites_the_text(self, book: journal.Notebook) -> None:
         """'Change' takes new wording and a reason, then records the review of the new version."""
-        run(book, ["c", "Activity falls at 50 C in one extract.", "narrower", "k"])
+        run(book, ["c", "Activity falls at 50 C in one extract.", "narrower", "a", "", "k"])
         state = claims.current(book, "kinetics")["C1"]
         assert state["text"] == "Activity falls at 50 C in one extract." and state["reviewed_by"] == "Jane Doe"
 
@@ -179,7 +179,7 @@ class TestRestore:
         """Files that still match their seal are not rewritten."""
         book, folder, _ = stored
         done = store.restore(book, folder, ["M-0004"])
-        assert done == {"restored": 0, "intact": 2, "moved_aside": 0}
+        assert done == {"restored": 0, "intact": 2, "moved_aside": 0, "kept_local": 0}
 
     def test_a_changed_file_is_refused_without_a_folder_for_it(
             self, stored: tuple[journal.Notebook, store.Folder, Path]) -> None:
@@ -258,3 +258,140 @@ class TestRestore:
         assert cli.main(["--notebook", str(book.root), "restore", "M-0004",
                          "--aside", str(tmp_path / "current")]) == 0
         assert "restored 1" in capsys.readouterr().out and book.verify() == []
+
+
+class TestReviewFromTheReview:
+    """What the independent review of the review command found."""
+
+    @pytest.mark.parametrize("word", ["skip", "sure", "stop", "yes"])
+    def test_a_word_is_not_read_by_its_first_letter(self, book: journal.Notebook, word: str) -> None:
+        """'skip' must not become 'stronger'; anything not a known answer is asked again."""
+        run(book, [word, "k", "k"])
+        assert claims.current(book, "kinetics")["C1"]["strength"] == "suggests"
+
+    def test_full_words_are_understood(self, book: journal.Notebook) -> None:
+        """'agree' and 'skip' work as well as 'a' and 'k'."""
+        done, _ = run(book, ["agree", "", "skip"])
+        assert done["agreed"] == 1 and done["skipped"] == 1
+
+    def test_a_revised_claim_is_not_reviewed_until_the_person_says_so(self, book: journal.Notebook) -> None:
+        """After 'stronger' the person is asked about the new version; skipping leaves it unreviewed."""
+        run(book, ["s", "two extracts agree", "k", "k"])
+        state = claims.current(book, "kinetics")["C1"]
+        assert state["strength"] == "indicates" and state["reviewed_by"] is None
+
+    def test_ctrl_c_stops_cleanly_and_keeps_the_answers_given(self, book: journal.Notebook) -> None:
+        """An interrupt ends the session without a traceback."""
+        answers = iter(["a", ""])
+
+        def ask(prompt: str) -> str:
+            try:
+                return next(answers)
+            except StopIteration:
+                raise KeyboardInterrupt from None
+
+        try:
+            done = review.session(book, "kinetics", author="Jane Doe", ask=ask, say=lambda *a: None)
+        except KeyboardInterrupt:
+            pytest.fail("Ctrl-C escaped the review session")
+        assert done["agreed"] == 1
+
+    def test_a_record_that_does_not_verify_is_refused_before_asking(
+            self, book: journal.Notebook) -> None:
+        """Nobody is asked questions whose answers could not be recorded."""
+        path = book.root / "entries.jsonl"
+        path.write_text(path.read_text().replace("Boiled-extract control", "Boiled control"))
+        script = Script(["a", ""])
+        with pytest.raises(journal.JournalError, match="does not verify"):
+            review.session(book, "kinetics", author="Jane Doe", ask=script.ask, say=script.say)
+        assert script.asked == []
+
+
+class TestRestoreFromTheReview:
+    """What the independent review of restore found."""
+
+    def test_a_blocked_folder_is_refused_before_anything_moves(
+            self, stored: tuple[journal.Notebook, store.Folder, Path], tmp_path: Path) -> None:
+        """If a file now sits where a folder must be, nothing is moved aside or written."""
+        book, folder, runs = stored
+        (runs / "sub").mkdir()
+        (runs / "sub" / "c.csv").write_text("t\n16\n")
+        (runs / "x.csv").write_text("t\n17\n")
+        book.add({"title": "Extract C", "results": "r"}, author="J", topics=["kinetics"],
+                 data=[runs / "x.csv", runs / "sub" / "c.csv"], no_code="timed by hand")
+        store.store(book, folder)
+        (runs / "x.csv").write_text("edited\n")
+        (runs / "sub" / "c.csv").unlink()
+        (runs / "sub").rmdir()
+        (runs / "sub").write_text("a file where the folder was\n")
+        with pytest.raises(journal.JournalError, match="sub"):
+            store.restore(book, folder, ["M-0005"], aside=tmp_path / "aside")
+        assert (runs / "x.csv").read_text() == "edited\n" and not (tmp_path / "aside").exists()
+
+    def test_a_folder_at_a_recorded_path_is_refused(
+            self, stored: tuple[journal.Notebook, store.Folder, Path]) -> None:
+        """A directory where a data file belongs is a refusal, not a crash."""
+        book, folder, runs = stored
+        (runs / "a.csv").unlink()
+        (runs / "a.csv").mkdir()
+        with pytest.raises(journal.JournalError, match="folder"):
+            store.restore(book, folder, ["M-0004"])
+
+    def test_an_aside_that_is_a_file_is_refused(
+            self, stored: tuple[journal.Notebook, store.Folder, Path], tmp_path: Path) -> None:
+        """--aside must name a folder."""
+        book, folder, runs = stored
+        (runs / "a.csv").write_text("edited\n")
+        not_a_folder = tmp_path / "aside"
+        not_a_folder.write_text("x")
+        with pytest.raises(journal.JournalError, match="not a folder"):
+            store.restore(book, folder, ["M-0004"], aside=not_a_folder)
+        assert (runs / "a.csv").read_text() == "edited\n"
+
+    def test_a_broken_link_in_aside_is_not_overwritten(
+            self, stored: tuple[journal.Notebook, store.Folder, Path], tmp_path: Path) -> None:
+        """A dangling symbolic link counts as something already there."""
+        book, folder, runs = stored
+        (runs / "a.csv").write_text("edited\n")
+        aside = tmp_path / "aside"
+        aside.mkdir()
+        (aside / "a.csv").symlink_to(tmp_path / "nowhere")
+        with pytest.raises(journal.JournalError, match="already"):
+            store.restore(book, folder, ["M-0004"], aside=aside)
+        assert (aside / "a.csv").is_symlink()
+
+    def test_files_kept_local_are_skipped_not_refused(
+            self, stored: tuple[journal.Notebook, store.Folder, Path]) -> None:
+        """A keep_local file is never in storage; restore skips it and restores the rest."""
+        book, folder, runs = stored
+        (runs / "a.csv").unlink()
+        done = store.restore(book, folder, None, keep_local=[runs / "b.csv"])
+        assert done["restored"] == 1 and done["kept_local"] == 1 and (runs / "a.csv").exists()
+
+    def test_a_restored_file_is_readable_by_others_as_usual(
+            self, stored: tuple[journal.Notebook, store.Folder, Path]) -> None:
+        """Restored files get the usual permissions, not the temporary file's 0600."""
+        import os
+        import stat
+
+        book, folder, runs = stored
+        (runs / "a.csv").unlink()
+        store.restore(book, folder, ["M-0004"])
+        mask = os.umask(0)
+        os.umask(mask)
+        assert stat.S_IMODE((runs / "a.csv").stat().st_mode) == 0o666 & ~mask
+
+    def test_restore_refuses_a_notebook_broken_in_other_ways(
+            self, stored: tuple[journal.Notebook, store.Folder, Path], tmp_path: Path,
+            capsys: pytest.CaptureFixture[str]) -> None:
+        """Only changed or missing data files are restore's to fix; any other problem stops it."""
+        book, folder, _ = stored
+        (book.root / "hosting.json").write_text(json.dumps({"storage": {"type": "folder",
+                                                                         "path": str(folder.path)}}))
+        picture = tmp_path / "raw data file.png"
+        picture.write_bytes(b"png")
+        fig = book.add({"title": "A figure", "results": "r"}, author="J", topics=["kinetics"],
+                       figures=[(picture, "caption")])
+        (book.root / fig["figures"][0]["file"]).write_bytes(b"tampered")
+        assert any("figure changed" in p and "data file" in p for p in book.verify())
+        assert cli.main(["--notebook", str(book.root), "restore", "M-0004"]) == 1

@@ -134,6 +134,7 @@ See [Publishing with git](publishing.md).
 Brings the named entries' data files (every entry's, if none is named) back from storage, checking each against its fingerprint before anything is written.
 A missing file is restored and an intact one left alone.
 A file changed since it was recorded is never overwritten silently: the restore is refused unless `--aside DIR` names a folder, into which the changed version is moved first under its own name.
+It exits with status 1 if the record still does not verify afterwards, for example because a `keep_local` file storage never held is missing or changed.
 
 ### `maria store`
 

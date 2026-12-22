@@ -446,6 +446,13 @@ def main(argv: list[str] | None = None) -> int:
                   + (f"; {done['moved_aside']} changed moved to {args.aside}" if done["moved_aside"] else "")
                   + (f"; {done['kept_local']} kept on this machine only, not in storage"
                      if done["kept_local"] else ""))
+            remaining = book.verify()
+            if remaining:
+                for problem in remaining:
+                    print(problem)
+                print("the record still does not verify; storage cannot restore what is listed"
+                      " above", file=sys.stderr)
+                return 1
         elif args.command == "claims":
             _claims(book, args)
         elif args.command == "store":

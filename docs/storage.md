@@ -102,6 +102,7 @@ maria restore                              # every entry's missing files, on a n
 
 Every copy is checked against its fingerprint before anything is written.
 A changed file is never overwritten silently: without `--aside` the restore is refused and says which files changed.
+Files listed under `keep_local` are never in storage, so restore skips them; if one of them is missing or changed, restore says so and exits with status 1, because the record still does not verify.
 
 ## Checking the copies
 

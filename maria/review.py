@@ -103,7 +103,7 @@ def session(book: Notebook, topic: str, author: str, ask: Callable[[str], str] |
     """
     ask = ask or (lambda prompt: input(prompt))
     say = say or print
-    problems = book.verify(require_data=False)
+    problems = book.verify()
     if problems:
         raise JournalError("the record does not verify, so no review could be recorded: "
                            + "; ".join(problems))

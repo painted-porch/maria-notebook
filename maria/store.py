@@ -36,6 +36,7 @@ import hashlib
 import hmac
 import json
 import os
+import shutil
 import tempfile
 import urllib.error
 import urllib.parse
@@ -568,7 +569,9 @@ def restore(book: Notebook, storage: Storage, ids: list[str] | None,
     A missing file is written back. A file that still matches its seal is left alone. A file
     that was changed after it was recorded is never overwritten silently: without ``aside``
     the restore is refused, and with it the changed file is moved into that folder under its
-    own name first. Every copy is fetched and checked before anything on disk is touched.
+    own name first (across drives if need be). Every copy is fetched, checked and staged in
+    a temporary file beside its destination before any file is moved or replaced, so memory
+    holds one file at a time and a refusal leaves nothing behind.
 
     Parameters
     ----------
@@ -642,38 +645,52 @@ def restore(book: Notebook, storage: Storage, ids: list[str] | None,
                                    " Choose another --aside folder")
             names.add(target.name)
             moves.append((Path(rec["path"]), target))
+    targets = {Path(rec["path"]).resolve() for rec in missing + changed}
+    for _, target in moves:
+        if target.resolve() in targets:
+            raise JournalError(f"{target} is also being restored, so a changed file moved there would"
+                               " be overwritten; nothing was moved or restored. Choose another"
+                               " --aside folder")
     for rec in missing + changed:
         _writable(Path(rec["path"]).parent, rec["entry"])
-    bodies: list[tuple[Path, bytes, int | None]] = []
-    for rec in missing + changed:
-        body = storage.get(key(rec["sha256"]))
-        if body is None:
-            raise JournalError(f"{rec['entry']}: storage {storage.name} has no copy of {rec['path']};"
-                               " nothing was restored")
-        if hashlib.sha256(body).hexdigest() != rec["sha256"]:
-            raise JournalError(f"{rec['entry']}: the stored copy of {rec['path']} does not match its"
-                               " fingerprint; nothing was restored")
-        path = Path(rec["path"])
-        mode = path.stat().st_mode & 0o777 if path.is_file() else None
-        bodies.append((path, body, mode))
     umask = os.umask(0)
     os.umask(umask)
-    done_paths: list[str] = []
+    staged: list[tuple[Path, str]] = []
     try:
-        for source, target in moves:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(source, target)
-            done_paths.append(f"moved {source} to {target}")
-        for path, body, mode in bodies:
+        for rec in missing + changed:
+            body = storage.get(key(rec["sha256"]))
+            if body is None:
+                raise JournalError(f"{rec['entry']}: storage {storage.name} has no copy of"
+                                   f" {rec['path']}; nothing was restored")
+            if hashlib.sha256(body).hexdigest() != rec["sha256"]:
+                raise JournalError(f"{rec['entry']}: the stored copy of {rec['path']} does not match"
+                                   " its fingerprint; nothing was restored")
+            path = Path(rec["path"])
+            mode = path.stat().st_mode & 0o777 if path.is_file() else 0o666 & ~umask
             path.parent.mkdir(parents=True, exist_ok=True)
             handle, temp = tempfile.mkstemp(dir=path.parent, prefix=".partial-")
             with os.fdopen(handle, "wb") as sink:
                 sink.write(body)
-            os.chmod(temp, mode if mode is not None else 0o666 & ~umask)
+            os.chmod(temp, mode)
+            staged.append((path, temp))
+            del body
+    except BaseException:
+        for _, temp in staged:
+            Path(temp).unlink(missing_ok=True)
+        raise
+    done_paths: list[str] = []
+    try:
+        for source, target in moves:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(source), str(target))
+            done_paths.append(f"moved {source} to {target}")
+        for path, temp in staged:
             os.replace(temp, path)
             done_paths.append(f"restored {path}")
     except OSError as exc:
+        for _, temp in staged:
+            Path(temp).unlink(missing_ok=True)
         raise JournalError(f"restoring stopped part way ({exc}); done so far: "
                            + ("; ".join(done_paths) or "nothing")) from exc
-    return {"restored": len(bodies), "intact": len(intact), "moved_aside": len(moves),
+    return {"restored": len(staged), "intact": len(intact), "moved_aside": len(moves),
             "kept_local": len(kept)}

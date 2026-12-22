@@ -395,3 +395,93 @@ class TestRestoreFromTheReview:
         (book.root / fig["figures"][0]["file"]).write_bytes(b"tampered")
         assert any("figure changed" in p and "data file" in p for p in book.verify())
         assert cli.main(["--notebook", str(book.root), "restore", "M-0004"]) == 1
+
+
+class TestRestoreFromCodex:
+    """What Codex found in restore."""
+
+    def test_an_aside_that_overlaps_a_restore_target_is_refused(
+            self, book: journal.Notebook, tmp_path: Path) -> None:
+        """A changed file moved aside must never land where a restored file is then written."""
+        live, kept = tmp_path / "live", tmp_path / "kept"
+        live.mkdir()
+        kept.mkdir()
+        (live / "result.csv").write_text("live\n")
+        (kept / "result.csv").write_text("kept\n")
+        book.add({"title": "Two results", "results": "r"}, author="J", topics=["kinetics"],
+                 data=[live / "result.csv", kept / "result.csv"], no_code="by hand")
+        share = tmp_path / "share"
+        share.mkdir()
+        folder = store.Folder(share)
+        store.store(book, folder)
+        (live / "result.csv").write_text("edited, must survive\n")
+        (kept / "result.csv").unlink()
+        with pytest.raises(journal.JournalError, match="also being restored"):
+            store.restore(book, folder, ["M-0004"], aside=kept)
+        assert (live / "result.csv").read_text() == "edited, must survive\n"
+
+    def test_a_failed_fetch_leaves_no_partial_files(
+            self, stored: tuple[journal.Notebook, store.Folder, Path]) -> None:
+        """Copies are staged next to their destinations; a refusal removes every staged copy."""
+        book, folder, runs = stored
+        (runs / "a.csv").unlink()
+        (runs / "b.csv").unlink()
+        (folder.path / "sha256" / hashlib.sha256(b"t\n15\n").hexdigest()).unlink()
+        with pytest.raises(journal.JournalError):
+            store.restore(book, folder, ["M-0004"])
+        assert sorted(p.name for p in runs.iterdir()) == []
+
+    def test_moving_aside_works_across_drives(
+            self, stored: tuple[journal.Notebook, store.Folder, Path], tmp_path: Path,
+            monkeypatch: pytest.MonkeyPatch) -> None:
+        """When a plain rename cannot cross drives, the changed file is copied over and kept."""
+        import errno
+        import os
+
+        book, folder, runs = stored
+        (runs / "a.csv").write_text("edited\n")
+        aside = tmp_path / "other-drive"
+        real_rename, real_replace = os.rename, os.replace
+
+        def cross(real):  # type: ignore[no-untyped-def]
+            def move(src: str, dst: str) -> None:
+                if str(dst).startswith(str(aside)):
+                    raise OSError(errno.EXDEV, "Invalid cross-device link")
+                real(src, dst)
+            return move
+
+        monkeypatch.setattr(os, "rename", cross(real_rename))
+        monkeypatch.setattr(os, "replace", cross(real_replace))
+        done = store.restore(book, folder, ["M-0004"], aside=aside)
+        assert (aside / "a.csv").read_text() == "edited\n" and (runs / "a.csv").read_text() == "t\n14\n"
+        assert done["moved_aside"] == 1
+
+
+class TestFinalReview:
+    """The last independent review: checks that match the writes, and no false success."""
+
+    def test_a_missing_data_file_is_refused_before_asking(
+            self, stored: tuple[journal.Notebook, store.Folder, Path]) -> None:
+        """Review checks the record exactly as every write will, before the first question."""
+        book, _, runs = stored
+        (runs / "a.csv").unlink()
+        script = Script(["a", ""])
+        with pytest.raises(journal.JournalError, match="data file missing"):
+            review.session(book, "kinetics", author="Jane Doe", ask=script.ask, say=script.say)
+        assert script.asked == []
+
+    @pytest.mark.parametrize("damage", ["changed", "missing"])
+    def test_restore_fails_when_a_kept_local_file_still_breaks_the_record(
+            self, stored: tuple[journal.Notebook, store.Folder, Path], damage: str,
+            capsys: pytest.CaptureFixture[str]) -> None:
+        """A local-only file storage cannot restore leaves the record broken, so restore exits 1."""
+        book, folder, runs = stored
+        (book.root / "hosting.json").write_text(json.dumps(
+            {"storage": {"type": "folder", "path": str(folder.path)}, "keep_local": [str(runs / "b.csv")]}))
+        if damage == "changed":
+            (runs / "b.csv").write_text("edited\n")
+        else:
+            (runs / "b.csv").unlink()
+        assert cli.main(["--notebook", str(book.root), "restore", "M-0004"]) == 1
+        out = capsys.readouterr()
+        assert "b.csv" in out.out + out.err and "still does not verify" in out.err

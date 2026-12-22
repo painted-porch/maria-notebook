@@ -43,6 +43,7 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 import xml.etree.ElementTree as ElementTree
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -563,6 +564,10 @@ def _writable(folder: Path, who: str) -> None:
         raise JournalError(f"{who}: {probe} cannot be written to; nothing was moved or restored")
 
 
+#: Hard-link a symbolic link itself, not the file it points to, where the system allows it.
+_NO_FOLLOW: dict[str, bool] = {"follow_symlinks": False} if os.link in os.supports_follow_symlinks else {}
+
+
 def _place(temp: Path | str, path: Path | str) -> None:
     """
     Put a staged copy at ``path``, never replacing a file that stands there.
@@ -572,7 +577,7 @@ def _place(temp: Path | str, path: Path | str) -> None:
     drive does not allow hard links, the check and the rename are two steps instead.
     """
     try:
-        os.link(temp, path)
+        os.link(temp, path, **_NO_FOLLOW)
     except FileExistsError:
         raise
     except OSError:
@@ -588,17 +593,17 @@ def _move_aside(source: Path, target: Path) -> None:
     Move a changed file to ``target``, never replacing a file that stands there.
 
     On one drive the file is hard-linked at ``target``, which fails if anything is there, and
-    then removed from ``source``. Across drives it is copied into a temporary file beside
-    ``target`` and put in place the same way (``_place``). A file found at ``target`` raises
+    then removed from ``source``. Across drives it is copied to a new temporary name beside
+    ``target`` (a symbolic link is copied as a link) and put in place the same way
+    (``_place``). A file found at ``target`` raises
     FileExistsError and ``source`` is left as it was.
     """
     try:
-        os.link(source, target, follow_symlinks=False)
+        os.link(source, target, **_NO_FOLLOW)
     except FileExistsError:
         raise
     except OSError:
-        handle, temp = tempfile.mkstemp(dir=target.parent, prefix=".partial-")
-        os.close(handle)
+        temp = target.parent / f".partial-{uuid.uuid4().hex}"
         try:
             shutil.copy2(source, temp, follow_symlinks=False)
             _place(temp, target)

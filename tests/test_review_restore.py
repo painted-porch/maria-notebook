@@ -555,7 +555,7 @@ class TestStagingLeavesNothing:
         (runs / "y.csv").unlink()
         (runs / "z.csv").unlink()
 
-        def interrupt(src: str, dst: str) -> None:
+        def interrupt(src: str, dst: str, **_: object) -> None:
             raise KeyboardInterrupt
 
         monkeypatch.setattr(os, "link", interrupt)
@@ -724,7 +724,7 @@ class TestRestoreDoesNotOverwriteNewWork:
         temp, dest = tmp_path / "t", tmp_path / "d"
         temp.write_text("restored")
 
-        def no_links(*_: object) -> None:
+        def no_links(*_: object, **__: object) -> None:
             raise PermissionError("links not allowed")
 
         monkeypatch.setattr(store.os, "link", no_links)
@@ -738,7 +738,7 @@ class TestRestoreDoesNotOverwriteNewWork:
         temp.write_text("restored")
         dest.write_text("someone else's")
 
-        def no_links(*_: object) -> None:
+        def no_links(*_: object, **__: object) -> None:
             raise PermissionError("links not allowed")
 
         monkeypatch.setattr(store.os, "link", no_links)
@@ -848,3 +848,26 @@ class TestMovingAsideNeverOverwrites:
             store.restore(book, folder, ["M-0004"], aside=aside)
         assert (aside / "a.csv").read_text() == "someone else's\n"
         assert (runs / "a.csv").read_text() == "edited\n"
+
+    def test_a_symlink_is_moved_aside_across_drives(
+            self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A changed file that is a symbolic link is moved aside as a link, across drives too."""
+        import errno
+
+        elsewhere = tmp_path / "elsewhere.csv"
+        elsewhere.write_text("linked\n")
+        source, target = tmp_path / "s", tmp_path / "aside" / "t"
+        target.parent.mkdir()
+        source.symlink_to(elsewhere)
+        real_link = store.os.link
+
+        def link(src: str, dst: str, **kw: object) -> None:
+            if Path(src).parent != Path(dst).parent:
+                raise OSError(errno.EXDEV, "Invalid cross-device link")
+            real_link(src, dst, **kw)
+
+        monkeypatch.setattr(store.os, "link", link)
+        store._move_aside(source, target)
+        assert target.is_symlink() and Path(store.os.readlink(target)) == elsewhere
+        assert not store.os.path.lexists(source) and elsewhere.read_text() == "linked\n"
+        assert not list(target.parent.glob(".partial-*"))

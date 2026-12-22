@@ -5,11 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## Unreleased
 
+## 0.2.0 (2026-12-22)
+
+- Claims: what a topic's entries add up to, kept per topic in an append-only, hash-chained log (`claims/<topic>.jsonl`). `maria claim add / revise / adopt / review / retire` and `maria claims <topic>` (with `--stale`, `--all` and `--json`). Each claim has a strength, the entries for and against it, and optional story fields (role, the doubt it answers, allowed wording); background facts carry a citation. `maria verify` checks the logs and `maria publish` pushes them.
 - `maria review <topic>`: be asked, claim by claim, whether you agree; each answer (agree, stronger, weaker, change, retire, skip) is recorded under your name, and only against the claim as it was shown: a claim changed meanwhile by another writer is shown again instead.
 - `maria restore [ID ...] [--aside DIR]`: bring sealed data files back from storage, checked against their fingerprints; a changed file is moved aside, never overwritten silently.
 - The Maria skill has a separate, fresh agent review the claims the drafting agent adopted, never the drafter itself; the user is asked only when the two still disagree or no separate agent can be started, and can review any claim themselves.
-
-- Claims: what a topic's entries add up to, kept per topic in an append-only, hash-chained log (`claims/<topic>.jsonl`). `maria claim add / revise / adopt / review / retire` and `maria claims <topic>` (with `--stale`, `--all` and `--json`). Each claim has a strength, the entries for and against it, and optional story fields (role, the doubt it answers, allowed wording); background facts carry a citation. `maria verify` checks the logs and `maria publish` pushes them.
 
 ## 0.1.0
 

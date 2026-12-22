@@ -4,8 +4,9 @@ The notebook's viewer: a folder of plain web pages built from the record.
 ``build`` writes ``index.html`` (who keeps the notebook, whether the chain
 verifies, the topics and the table of contents), ``chain.html`` (every link of
 the chain and every anchor, reached from the integrity box), one page a
-topic listing only that line of work's entries, and one page an entry,
-with its sections, its corrections struck through, its figures shown as their
+topic listing only that line of work's entries and its claims (adopted, then drafts,
+then retired, with the newest seal), and one page an entry, with the claims that cite it,
+its sections, its corrections struck through, its figures shown as their
 kind needs (a page such as an interactive plot is framed, a picture is an image, a film
 plays, a data file is previewed and linked) and the hashes that tie it to the
 entry before it. Every word from the record is escaped. The pages need no
@@ -15,11 +16,14 @@ server and no network except the fonts; ``maria serve`` serves them locally.
 from __future__ import annotations
 
 import html
+import itertools
 import re
 import shutil
 from pathlib import Path
 from typing import Any
 
+from maria import claims as claims_log
+from maria import seal
 from maria.code import web_link
 from maria.journal import Notebook, topic_title
 
@@ -63,6 +67,9 @@ pre{font:12.5px/1.5 var(--mono);background:var(--panel);border:1px solid var(--l
 .topic{font:12px var(--mono);text-decoration:none;border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:3px 10px;white-space:nowrap;}
 .topic.on{background:var(--ink);color:var(--bg);border-color:var(--ink);}
 td .topic{font-size:11px;padding:1px 7px;margin:0 4px 2px 0;display:inline-block;}
+.stale{font:11px var(--mono);text-transform:uppercase;letter-spacing:.1em;color:var(--red);border:1px solid var(--red);border-radius:3px;padding:1px 6px;}
+h3{font-size:16px;margin:22px 0 6px;} details>summary{cursor:pointer;font:13px var(--mono);color:var(--mute);margin:18px 0 8px;}
+td .meta{display:block;margin-top:3px;} table.claims{table-layout:fixed;min-width:760px;} .claims td{overflow-wrap:break-word;} .claims td a{white-space:nowrap;}
 .tnav{display:flex;justify-content:space-between;gap:10px;font:12.5px var(--mono);margin:4px 0;}
 @media (max-width:560px){figure iframe{aspect-ratio:4/3;} h1{font-size:25px;}
   .tnav .long{display:none;} .tnav{align-items:center;}}
@@ -301,10 +308,181 @@ def contents_table(entries: list[dict[str, Any]], topics: dict[str, list[str]],
             f"<th>Kind</th><th>Title</th><th>{heading}</th></tr></thead><tbody>{rows}</tbody></table></div>")
 
 
+def entry_links(ids: Any) -> str:
+    """Link each entry ID to its page, joined by commas."""
+    return ", ".join(f'<a href="{esc(i)}.html">{esc(i)}</a>' for i in (ids if isinstance(ids, list) else []))
+
+
+def claim_row(claim: dict[str, Any], last: str, newer: list[str] | None = None) -> str:
+    """
+    Return one claim as a table row: ID, strength, text, role, evidence, and ``last``.
+
+    Parameters
+    ----------
+    claim : dict[str, Any]
+        A claim as the log replays it, or as a synthesis sealed it.
+    last : str
+        The last cell, already safe HTML: who reviewed it, or why it was retired.
+    newer : list[str] | None
+        The newer entries that may change it; when given, the claim is marked stale.
+
+    Returns
+    -------
+    str
+        Safe HTML: every word from the record is escaped.
+    """
+    background = claim.get("kind") == "background"
+    level = "background" if background else str(claim.get("strength") or "").replace("-", " ")
+    if background:
+        evidence = f"Source: {esc(claim.get('source') or '')}"
+    else:
+        evidence = "For " + entry_links(claim.get("for"))
+        if claim.get("against"):
+            evidence += "<br>Against " + entry_links(claim.get("against"))
+    text = esc(claim.get("text") or "")
+    if newer:
+        text += (f' <span class="stale">stale</span><span class="meta">newer on the topic:'
+                 f" {entry_links(newer)}</span>")
+    return (f'<tr id="claim-{esc(claim.get("id"))}"><td class="id">{esc(claim.get("id"))}</td>'
+            f"<td>{esc(level)}</td><td>{text}</td><td>{esc(claim.get('role') or '')}</td>"
+            f"<td>{evidence}</td><td>{last}</td></tr>")
+
+
+def reviewed_cell(claim: dict[str, Any]) -> str:
+    """Say who reviewed an adopted claim, with their note, or that it waits for review."""
+    if not claim.get("reviewed_by"):
+        return "waiting for review"
+    note = claim.get("review_note")
+    return esc(claim["reviewed_by"]) + (f'<span class="meta">{esc(note)}</span>' if note else "")
+
+
+def claims_table(rows: list[str], last: str) -> str:
+    """Wrap claim rows in a table whose last column is headed ``last``."""
+    widths = "".join(f'<col style="width:{w}%">' for w in (8, 13, 32, 8, 23, 16))
+    return (f'<div class="tw"><table class="claims"><colgroup>{widths}</colgroup><thead><tr>'
+            "<th>Claim</th><th>Strength</th><th>Text</th>"
+            f"<th>Role</th><th>Evidence</th><th>{esc(last)}</th></tr></thead><tbody>"
+            + "".join(rows) + "</tbody></table></div>")
+
+
+#: A topic's claims as the viewer reads them: the claims, their stale lists and the log's length.
+TopicClaims = tuple[dict[str, dict[str, Any]], dict[str, list[str]], int]
+
+
+def read_claims(book: Notebook, topic: str, entries: list[dict[str, Any]]) -> TopicClaims | None:
+    """
+    Read a topic's claims for the pages, without refusing as the commands do.
+
+    Returns
+    -------
+    TopicClaims or None
+        The claims, their stale lists and how many lines the log has; empty when the topic
+        has no log; None when the log does not verify (the integrity box names why).
+    """
+    path = claims_log.log_path(book, topic)
+    if not path.is_file():
+        return {}, {}, 0
+    found, trouble = claims_log.read_log(path, topic)
+    if trouble:
+        return None
+    state, trouble = claims_log.replay(found)
+    if trouble:
+        return None
+    return state, claims_log._stale(book, topic, state, entries), len(found)
+
+
+def claims_section(read: TopicClaims | None, seals: list[dict[str, Any]]) -> str:
+    """
+    Return a topic page's Claims section: the newest seal, adopted claims, drafts, then retired.
+
+    Parameters
+    ----------
+    read : TopicClaims | None
+        What :func:`read_claims` returned for the topic.
+    seals : list[dict[str, Any]]
+        The topic's synthesis entries, oldest first.
+
+    Returns
+    -------
+    str
+        Safe HTML; empty when the topic has no claims and has never been sealed.
+    """
+    if read is None:
+        return ('<h2>Claims</h2><div class="bad">The claims log of this topic does not verify, so'
+                " its claims are not shown; the box above names the problem.</div>")
+    state, newer, length = read
+    if not state and not seals:
+        return ""
+    out = ["<h2>Claims</h2>"]
+    if seals:
+        newest = seals[-1]
+        held = newest.get("seals")
+        sealed: dict[str, Any] = held if isinstance(held, dict) else {}
+        changed = (" The claims have changed since." if isinstance(sealed.get("log_seq"), int)
+                   and length > sealed["log_seq"] else "")
+        out.append(f'<p class="meta">Sealed: {esc(newest["recorded_at"][:10])}, for'
+                   f' {esc(sealed.get("occasion") or "")} (<a href="{esc(newest["id"])}.html">'
+                   f'{esc(newest["id"])}</a>).{changed}</p>')
+    adopted = [claim_row(c, reviewed_cell(c), newer.get(cid)) for cid, c in state.items()
+               if c["status"] == "adopted"]
+    drafts = [claim_row(c, "draft", newer.get(cid)) for cid, c in state.items()
+              if c["status"] == "draft"]
+    retired = [claim_row(c, f"Retired: {esc(c['retired_why'])}") for c in state.values()
+               if c["status"] == "retired"]
+    if adopted:
+        out.append("<h3>Adopted</h3>" + claims_table(adopted, "Reviewed by"))
+    if drafts:
+        out.append("<h3>Drafts</h3>" + claims_table(drafts, "Status"))
+    if retired:
+        out.append(f"<details><summary>Retired claims ({len(retired)})</summary>"
+                   + claims_table(retired, "Why") + "</details>")
+    return "".join(out)
+
+
+def synthesis_html(entry: dict[str, Any], superseded_by: str | None) -> str:
+    """Return a synthesis entry's sealed claims, with what it supersedes and what superseded it."""
+    sealed = entry.get("seals")
+    if not isinstance(sealed, dict) or not isinstance(sealed.get("claims"), list):
+        return ('<div class="section"><p>This synthesis has no readable seal; the box above'
+                " names the problem.</p></div>")
+    topic = str(sealed.get("topic"))
+    parts = [f'<div class="section"><p>The adopted claims on {topic_link(topic)} as they stood at'
+             f" line {esc(sealed.get('log_seq'))} of <code>claims/{esc(topic)}.jsonl</code>,"
+             f" sealed for {esc(sealed.get('occasion') or '')}.</p></div>"]
+    if sealed.get("supersedes"):
+        parts.append(f'<div class="meta">Supersedes <a href="{esc(sealed["supersedes"])}.html">'
+                     f'{esc(sealed["supersedes"])}</a></div>')
+    if superseded_by:
+        parts.append(f'<div class="meta">Superseded by <a href="{esc(superseded_by)}.html">'
+                     f"{esc(superseded_by)}</a>: the claims were sealed again.</div>")
+    rows = [claim_row(c, reviewed_cell(c)) for c in sealed["claims"] if isinstance(c, dict)]
+    parts.append("<h2>Sealed claims</h2>" + claims_table(rows, "Reviewed by"))
+    return "".join(parts)
+
+
+#: A claim that cites an entry: its topic, its ID, "for" or "against", and its status.
+Citation = tuple[str, str, str, str]
+
+
+def cited_html(citations: list[Citation]) -> str:
+    """Say which claims cite an entry, each linked to its row on the topic's page."""
+    return ('<div class="meta">Cited by ' + "; ".join(
+        f'<a href="topic-{esc(t)}.html#claim-{esc(cid)}">{esc(t)} {esc(cid)}</a>, {side}'
+        + (" (retired)" if status == "retired" else "")
+        for t, cid, side, status in citations) + "</div>")
+
+
 def entry_page(book: Notebook, entry: dict[str, Any], entries: list[dict[str, Any]],
                fixes: dict[str, list[dict[str, Any]]], banner: str,
-               topics: dict[str, list[str]] | None = None) -> str:
-    """Write one entry's page."""
+               topics: dict[str, list[str]] | None = None,
+               cited: dict[str, list[Citation]] | None = None,
+               superseded: dict[str, str] | None = None) -> str:
+    """
+    Write one entry's page.
+
+    ``cited`` maps an entry to the claims that cite it, and ``superseded`` a synthesis to the
+    one that superseded it; both are read once by :func:`build`.
+    """
     topics = topics if topics is not None else book.topics_of(entries)
     n = entry["number"]
     prev_link = (f'<a href="M-{n - 1:04d}.html">&larr; M-{n - 1:04d}</a>' if n > 1 else "<span></span>")
@@ -337,6 +515,10 @@ def entry_page(book: Notebook, entry: dict[str, Any], entries: list[dict[str, An
     if later:
         parts.append('<div class="meta">Built on by ' + ", ".join(
             f'<a href="{esc(r)}.html">{esc(r)}</a>' for r in later) + "</div>")
+    if (cited or {}).get(entry["id"]):
+        parts.append(cited_html((cited or {})[entry["id"]]))
+    if entry["kind"] == "synthesis":
+        parts.append(synthesis_html(entry, (superseded or {}).get(entry["id"])))
     if entry["kind"] == "correction":
         c = entry["corrects"]
         parts.append(f'<div class="section"><p>In <a href="{esc(c["id"])}.html">{esc(c["id"])}</a>,'
@@ -418,6 +600,18 @@ def build(book: Notebook, out: Path, require_data: bool = True) -> Path:
     index = (head + (f"<h2>Topics</h2>{about}{topics_bar(topics, known, len(entries), None)}" if known else "")
              + f"<h2>Contents</h2>{contents_table(entries, topics)}")
     (out / "index.html").write_text(page(h["project"], index))
+    cited: dict[str, list[Citation]] = {}
+    superseded: dict[str, str] = {}
+    sections: dict[str, str] = {}
+    for topic in known:
+        read = read_claims(book, topic, entries)
+        seals = seal.syntheses(entries, topic)
+        superseded.update((older["id"], newer["id"]) for older, newer in itertools.pairwise(seals))
+        sections[topic] = claims_section(read, seals)
+        for cid, c in (read[0] if read else {}).items():
+            for side in ("for", "against"):
+                for eid in c[side]:
+                    cited.setdefault(eid, []).append((topic, cid, side, c["status"]))
     (out / "chain.html").write_text(page(f"The chain: {h['project']}",
                                          chain_body(entries, book.anchors(),
                                                     integrity(problems, len(book.anchors()), unchecked,
@@ -426,8 +620,10 @@ def build(book: Notebook, out: Path, require_data: bool = True) -> Path:
         mine = [e for e in entries if topic in topics[e["id"]]]
         body = (head + f"<h2>{esc(topic_title(topic))}</h2>{topics_bar(topics, known, len(entries), topic)}"
                 f"<p>{len(mine)} entr{'y' if len(mine) == 1 else 'ies'} on this topic, in the order written."
-                " A gap in the numbers is an entry about other work.</p>" + contents_table(mine, topics, topic))
+                " A gap in the numbers is an entry about other work.</p>" + contents_table(mine, topics, topic)
+                + sections[topic])
         (out / f"topic-{topic}.html").write_text(page(f"{topic_title(topic)}: {h['project']}", body))
     for e in entries:
-        (out / f"{e['id']}.html").write_text(entry_page(book, e, entries, fixes, banner, topics))
+        (out / f"{e['id']}.html").write_text(entry_page(book, e, entries, fixes, banner, topics,
+                                                        cited, superseded))
     return out

@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## Unreleased
 
+- `maria seal <topic> --for "<occasion>"`: before a topic is presented or published, seal its reviewed, current adopted claims into a `synthesis` entry that names the seal it supersedes; `maria verify` checks every seal against its claims log, and the viewer shows each topic's claims, the newest seal, and which claims cite each entry.
+
 ## 0.2.0 (2026-12-22)
 
 - Claims: what a topic's entries add up to, kept per topic in an append-only, hash-chained log (`claims/<topic>.jsonl`). `maria claim add / revise / adopt / review / retire` and `maria claims <topic>` (with `--stale`, `--all` and `--json`). Each claim has a strength, the entries for and against it, and optional story fields (role, the doubt it answers, allowed wording); background facts carry a citation. `maria verify` checks the logs and `maria publish` pushes them.

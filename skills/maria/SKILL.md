@@ -10,7 +10,7 @@ description: >
   user asks what a topic's results mean or add up to, or claims are stale. Record at the moment
   it happens, not at the end of the session.
 user-invocable: true
-argument-hint: "[add|correct|claims|verify|toc|serve] or a description of what to record"
+argument-hint: "[add|correct|claims|seal|verify|toc|serve] or a description of what to record"
 ---
 
 # Maria: record the work as it happens
@@ -126,7 +126,10 @@ maria claim add <topic> "<one sentence>" --strength suggests --for M-0012 M-0015
    - If no separate agent can be started (a tool without subagents), ask the user to review instead, one claim at a time, and record only the answers they give.
    - Never record a review in the user's name that they did not give.
      The user can review any claim themselves at any time; at a terminal, `maria review <topic>` asks them claim by claim and records the answers.
-5. Publish, as for an entry.
+5. Before the topic is presented or published (a talk, a poster, a paper, a post, a study page), seal it: `maria seal <topic> --for "<occasion>" --author "Claude (drafter)"`.
+   Maria refuses while an adopted claim waits for review or has newer entries beside it, and names each one: have them reviewed first, as in step 4.
+   A seal is never undone; when the claims change later, seal again, and the new seal supersedes the old.
+6. Publish, as for an entry.
 
 ## Rules
 

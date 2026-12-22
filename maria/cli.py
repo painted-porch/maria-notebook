@@ -14,6 +14,7 @@ Usage::
     maria [--notebook FOLDER] toc [--topic TOPIC]
     maria [--notebook FOLDER] render [--out notebook.md]
     maria [--notebook FOLDER] anchor
+    maria [--notebook FOLDER] seal TOPIC --for "OCCASION" [--author NAME]
     maria [--notebook FOLDER] site [--out FOLDER] [--without-data]
     maria [--notebook FOLDER] serve [--port 8792]
     maria [--notebook FOLDER] publish [--anchor] [--no-deploy]
@@ -55,7 +56,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from maria import __version__, claims, deploy, publish, review, site, store
+from maria import __version__, claims, deploy, publish, review, seal, site, store
 from maria.journal import ADD_KINDS, JournalError, Notebook, find_notebook, parse_markdown
 
 
@@ -305,6 +306,12 @@ def build_parser() -> argparse.ArgumentParser:
     back.add_argument("entries", nargs="*", metavar="ID", help="the entries (default: every entry)")
     back.add_argument("--aside", metavar="DIR",
                       help="move files changed since they were recorded into this folder first")
+    sealing = sub.add_parser("seal", help="seal a topic's reviewed claims before presenting or"
+                                          " publishing it")
+    sealing.add_argument("topic")
+    sealing.add_argument("--for", dest="occasion", required=True, metavar="OCCASION",
+                         help="where the topic is presented or published")
+    sealing.add_argument("--author", help="who seals it (default: the notebook's owner)")
     listing = sub.add_parser("claims", help="list a topic's claims as they stand")
     listing.add_argument("topic")
     listing.add_argument("--all", action="store_true", help="include retired claims")
@@ -455,6 +462,13 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
         elif args.command == "claims":
             _claims(book, args)
+        elif args.command == "seal":
+            entry = seal.seal(book, args.topic, args.occasion, author=author)
+            sealed = entry["seals"]
+            print(f"{entry['id']} written: {entry['title']}; seals"
+                  f" {_count(len(sealed['claims']), 'claim')} (line {sealed['log_seq']} of"
+                  f" claims/{args.topic}.jsonl)"
+                  + (f", supersedes {sealed['supersedes']}" if sealed["supersedes"] else ""))
         elif args.command == "store":
             problems = book.verify()
             for problem in problems:

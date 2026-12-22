@@ -28,10 +28,11 @@ The hash is computed over the entry's JSON with its keys sorted and no extra spa
    On a copy of the notebook that does not have the data, `--without-data` passes over missing files (a file that is present and changed still fails).
 6. **Anchors.** Every anchor still matches the entry it names (see below).
 7. **Claims logs.** Every line of every topic's claims log is numbered, chained, names its topic and matches its hash; every entry it cites exists; replayed in order, every line is allowed by the rules; and nothing but logs sits in `claims/`.
+8. **Seals.** Every synthesis entry written by `maria seal` matches the claims log it sealed: the sealed line is still there with the same hash, it was the last line when the seal was written, replaying the log up to it gives exactly the sealed claims, every sealed claim had been reviewed, and the seal names the topic's previous seal.
 
 With `--bucket`, it also reads back every copy of the data in the notebook's [storage](storage.md) and checks it.
 
-Nothing can be added to a notebook that does not verify: `maria add`, `correct`, `label` and `anchor` refuse.
+Nothing can be added to a notebook that does not verify: `maria add`, `correct`, `label`, `seal` and `anchor` refuse.
 
 ## Anchors: protection against a rewrite
 

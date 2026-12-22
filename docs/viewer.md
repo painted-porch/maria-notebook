@@ -15,8 +15,9 @@ maria site --out /tmp/notebook-pages
 The pages are:
 
 - **The contents** (`index.html`): who keeps the notebook, whether it verifies, the topics, and every entry.
-- **A page per entry**: its sections, corrections shown in place, figures, code at its commit, data fingerprints, what it builds on and what builds on it, and its seal.
-- **A page per topic**: one line of work, with links to step through it.
+- **A page per entry**: its sections, corrections shown in place, figures, code at its commit, data fingerprints, what it builds on and what builds on it, the claims that cite it, and its seal.
+  A synthesis entry's page shows the claims it sealed, and which later synthesis superseded it.
+- **A page per topic**: one line of work, with links to step through it, and its claims: adopted claims first, then drafts, then retired claims (collapsed, with the reason), each stale claim marked with the newer entries, under the topic's newest seal.
 - **The chain** (`chain.html`): the anchors, then every link of the chain.
 
 Every page carries a box that says whether the notebook verified when the pages were built, and names the problem if it did not.

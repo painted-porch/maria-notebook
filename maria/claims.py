@@ -270,11 +270,16 @@ def _check_topic(book: Notebook, topic: str) -> None:
 
 
 def _check_evidence(book: Notebook, topic: str, ids: list[str], label: str) -> None:
-    """Refuse an entry that does not exist or is not on the topic (checked when written)."""
-    topics = book.topics_of()
+    """Refuse an entry that does not exist, is not on the topic, or is a synthesis (checked when written)."""
+    entries = book.entries()
+    topics = book.topics_of(entries)
+    kinds = {e["id"]: e["kind"] for e in entries}
     for eid in ids:
         if eid not in topics:
             raise JournalError(f"{label} names {eid}, which is not an entry in this notebook")
+        if kinds.get(eid) == "synthesis":
+            raise JournalError(f"{label} names {eid}, a synthesis of the claims themselves, which"
+                               " is not evidence for them; cite the entries it rests on")
         if topic not in topics[eid]:
             raise JournalError(f"{label} names {eid}, which is not on the topic {topic!r}; give it"
                                f" the topic first with `maria label {topic} {eid}`")
@@ -562,7 +567,8 @@ def stale(book: Notebook, topic: str) -> dict[str, list[str]]:
 
     An entry is newer than a claim when it was written after the claim was last added,
     revised or reviewed, and it is on the topic, labels an entry onto or off the topic, or
-    corrects an entry the claim cites.
+    corrects an entry the claim cites. A synthesis entry (``maria seal``) is never newer: it
+    records the claims, it is not evidence about them.
     """
     return _stale(book, topic, current(book, topic), book.entries())
 
@@ -578,6 +584,8 @@ def _stale(book: Notebook, topic: str, state: dict[str, dict[str, Any]],
         cited = set(claim["for"]) | set(claim["against"])
         newer = []
         for entry in entries[claim["seen"]:]:
+            if entry["kind"] == "synthesis":
+                continue
             corrects = (entry.get("corrects") or {}).get("id")
             labels = entry.get("labels") or {}
             if (topic in topics[entry["id"]] or corrects in cited

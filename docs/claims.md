@@ -100,6 +100,59 @@ maria claims kinetics --stale
 lists every claim that a newer entry may change: an entry on the topic written after the claim was last written or reviewed, a label that puts an older entry on the topic, or a correction to an entry the claim cites.
 Reviewing the claim again, or revising it, makes it current again.
 
+## Sealing
+
+When a topic is presented or published (a talk, a poster, a paper, a post), seal its claims first.
+A seal is a new entry of the kind `synthesis` that holds every adopted claim on the topic exactly as it stands: its text, strength, entries for and against, source, story fields, and who adopted and reviewed it.
+It also holds the occasion, and the number and hash of the claims-log line that was last when it was written.
+Drafts and retired claims are not sealed.
+
+Continuing the example, C1 was revised, so it must be reviewed again before the lab meeting.
+A seal before that review is refused, with the claim named:
+
+```bash
+maria seal kinetics --for "Lab meeting, 12 January"
+```
+
+```
+refused: not sealed: kinetics C1 is waiting for review; review them first (maria review kinetics), then seal again
+```
+
+```bash
+maria claim review kinetics C1 --author "John Roe" --note "the second extract agrees"
+maria seal kinetics --for "Lab meeting, 12 January"
+```
+
+```
+M-0008 written: Synthesis of Kinetics for Lab meeting, 12 January; seals 1 claim (line 8 of claims/kinetics.jsonl)
+```
+
+Maria also refuses to seal when the record does not verify, when the topic does not exist, when it has no adopted claims, and when an adopted claim has newer entries beside it.
+
+A sealed entry never changes, so a seal is never undone; it is superseded.
+The seal itself does not make the claims stale, but what comes after it can.
+A third extract is run after the lab meeting and recorded as M-0009, so C1 is stale and the next seal is refused until C1 is reviewed again:
+
+```
+refused: not sealed: kinetics C1 has newer entries on the topic (M-0009); review them first (maria review kinetics), then seal again
+```
+
+```bash
+maria claim review kinetics C1 --author "John Roe" --note "M-0009 agrees"
+maria seal kinetics --for "Poster, Example Conference"
+```
+
+```
+M-0010 written: Synthesis of Kinetics for Poster, Example Conference; seals 1 claim (line 9 of claims/kinetics.jsonl), supersedes M-0008
+```
+
+Each seal names the one it supersedes.
+The viewer's topic page shows the claims as they stand under "Sealed: <date>, for Poster, Example Conference (M-0010)", and says so if the claims have changed since.
+The page of M-0008 shows the claims it sealed and "Superseded by M-0010".
+
+`maria verify` checks every seal: the claims log still has the sealed line with the same hash, that line was the last one when the seal was written, replaying the log up to it gives exactly the sealed claims, every sealed claim had been reviewed, and the seal names the topic's previous seal (or none, for the first).
+A seal cannot be corrected with `maria correct`, and it cannot be cited as evidence for a claim; to change what is sealed, change the claims and seal again.
+
 ## For other tools
 
 ```bash

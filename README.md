@@ -87,7 +87,7 @@ maria correct M-0001 --field observations --was "3 of 10" --now "4 of 10" --why 
 | --- | --- |
 | [Getting started](docs/getting-started.md) | Installing, starting a notebook, the daily routine. |
 | [Writing entries](docs/entries.md) | The entry format, kinds, sections, topics, figures, data, code and corrections. |
-| [Claims](docs/claims.md) | What a topic means: claims with strength and evidence, background facts, review, and staleness. |
+| [Claims](docs/claims.md) | What a topic means: claims with strength and evidence, background facts, review, staleness, and sealing before a topic is presented. |
 | [How the integrity works](docs/integrity.md) | What the hash chain, fingerprints and anchors prove, and what they do not. |
 | [Publishing with git](docs/publishing.md) | Pushing the record to GitHub, GitLab or any git host. |
 | [Storage](docs/storage.md) | Copying data to a folder or an S3-compatible bucket, and checking the copies. |

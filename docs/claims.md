@@ -53,7 +53,7 @@ or directly:
 maria claim review kinetics C1 --note "agreed; repeat with a second extract before saying more"
 ```
 
-When an agent keeps the notebook, the [Maria skill](../skills/maria/SKILL.md) has a second, separate agent review the claims the first one adopted, and asks the person only when the two disagree.
+When an agent keeps the notebook, the [Maria skill](../skills/maria/SKILL.md) has a second, separate agent review the claims the first one adopted, and asks the person only when the two disagree (or when no separate agent can be started).
 
 Later a second extract gives the same result, so the claim is strengthened, with the reason:
 
@@ -89,7 +89,7 @@ Any **revision** needs a reason and sends the claim back for review.
 A claim that no longer stands is **retired** with the reason; it stays in the log and appears with `maria claims <topic> --all`.
 
 Maria records who did each step, but it has no user accounts, so it cannot prove who typed a name.
-If the division of labour matters, write it into the agents' instructions (the [Maria skill](../skills/maria/SKILL.md) has a separate agent review the claims, never the agent that drafted them, and the user decide only when the two disagree).
+If the division of labour matters, write it into the agents' instructions (the [Maria skill](../skills/maria/SKILL.md) has a separate agent review the claims, never the agent that drafted them, and the user decide only when the two disagree or no separate agent can be started).
 
 ## Keeping claims current
 

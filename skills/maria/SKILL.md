@@ -111,15 +111,21 @@ maria claim add <topic> "<one sentence>" --strength suggests --for M-0012 M-0015
    - A single run suggests at most; say "consistent-with" when the entries fit the claim but were not designed to test it.
    - Background facts from outside the notebook take `--background --source "<citation>"`.
    - Role, doubt and wording are optional; fill them when the topic may be presented or told.
-3. When the evidence changes, revise with the reason (`maria claim revise <topic> C2 --strength indicates --for ... --why "..." --author "Claude (drafter)"`), and retire a claim that no longer stands (`maria claim retire <topic> C3 --why "..." --author "Claude (drafter)"`). Never delete or rewrite a line of a claims log.
+3. When the evidence changes, revise with the reason (`maria claim revise <topic> C2 --strength indicates --for ... --why "..." --author "Claude (drafter)"`), and retire a claim that no longer stands (`maria claim retire <topic> C3 --why "..." --author "Claude (drafter)"`).
+   Never delete or rewrite a line of a claims log.
 4. Adopt the claims you would stand behind (`maria claim adopt <topic> C1 --author "Claude (drafter)"`), then have **a separate agent** review them; you never review claims you drafted or adopted.
-   - Start a fresh agent for the review (in Claude Code, a new subagent). Give it only the notebook folder, the topic and the claim IDs, never your reasoning or a summary of what the claims mean, so that it judges the entries on their own.
+   - Start a fresh agent for the review (in Claude Code, a new subagent).
+     Give it only the notebook folder, the topic and the claim IDs, never your reasoning or a summary of what the claims mean, so that it judges the entries on their own.
    - Tell it to run `maria` inside the notebook folder (or name the folder, as in `maria --notebook <folder> claims <topic>`), to read every entry on the topic (`maria toc --topic <topic>`, then each entry) and the claims (`maria claims <topic>`), and for each claim to check: does every cited entry actually show this; is the strength the weakest the evidence honestly supports (a single run suggests at most); is any entry on the topic against it but not listed; are the role, doubt and wording right.
-   - When it agrees, it records the review itself: `maria claim review <topic> C1 --author "Claude (independent reviewer)" --note "<what it checked>"`. When it does not, it writes nothing and reports stronger, weaker, a new wording or retire, with its reason.
+   - When it agrees, it records the review itself: `maria claim review <topic> C1 --author "Claude (independent reviewer)" --note "<what it checked>"`.
+     When it does not, it writes nothing and reports stronger, weaker, a new wording or retire, with its reason.
    - For each objection, either revise or retire with its reason (`--why "Reviewer: ..." --author "Claude (drafter)"`) and send the revised claims back to the reviewer (a new fresh reviewer if that one can no longer be reached), or, if you think the claim stands as it is, keep it and take it to the user.
-   - Ask the user when you and the reviewer still disagree after that round: put the claim, both views and the evidence to them in the chat. Record their decision under their name (`--author "<their name>"`): a review if they agree, a revision or retirement with their words as the reason if they do not.
+   - Ask the user when you and the reviewer still disagree after that round: put the claim, both views and the evidence to them in the chat.
+     Record their decision under their name (`--author "<their name>"`): a review if they agree, or a revision or retirement with their words as the reason if they do not.
+     After a revision they asked for, ask them whether they agree with the revised claim, and record that review under their name too.
    - If no separate agent can be started (a tool without subagents), ask the user to review instead, one claim at a time, and record only the answers they give.
-   - Never record a review in the user's name that they did not give. The user can review any claim themselves at any time; at a terminal, `maria review <topic>` asks them claim by claim and records the answers.
+   - Never record a review in the user's name that they did not give.
+     The user can review any claim themselves at any time; at a terminal, `maria review <topic>` asks them claim by claim and records the answers.
 5. Publish, as for an entry.
 
 ## Rules

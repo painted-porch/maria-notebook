@@ -583,6 +583,31 @@ def _place(temp: Path | str, path: Path | str) -> None:
     os.unlink(temp)
 
 
+def _move_aside(source: Path, target: Path) -> None:
+    """
+    Move a changed file to ``target``, never replacing a file that stands there.
+
+    On one drive the file is hard-linked at ``target``, which fails if anything is there, and
+    then removed from ``source``. Across drives it is copied into a temporary file beside
+    ``target`` and put in place the same way (``_place``). A file found at ``target`` raises
+    FileExistsError and ``source`` is left as it was.
+    """
+    try:
+        os.link(source, target, follow_symlinks=False)
+    except FileExistsError:
+        raise
+    except OSError:
+        handle, temp = tempfile.mkstemp(dir=target.parent, prefix=".partial-")
+        os.close(handle)
+        try:
+            shutil.copy2(source, temp, follow_symlinks=False)
+            _place(temp, target)
+        except BaseException:
+            Path(temp).unlink(missing_ok=True)
+            raise
+    os.unlink(source)
+
+
 def restore(book: Notebook, storage: Storage, ids: list[str] | None,
             aside: Path | None = None, keep_local: Iterable[Path] = ()) -> dict[str, int]:
     """
@@ -728,6 +753,7 @@ def restore(book: Notebook, storage: Storage, ids: list[str] | None,
         clean_up()
         raise
     appeared = [rec["path"] for rec in missing if os.path.lexists(rec["path"])]
+    appeared += [str(target) for _, target in moves if os.path.lexists(target)]
     if appeared:
         clean_up()
         raise JournalError("these files appeared while the stored copies were fetched: "
@@ -737,7 +763,7 @@ def restore(book: Notebook, storage: Storage, ids: list[str] | None,
     try:
         for source, target in moves:
             make_folders(target.parent)
-            shutil.move(str(source), str(target))
+            _move_aside(source, target)
             done_paths.append(f"moved {source} to {target}")
         for path, temp in staged:
             _place(temp, path)

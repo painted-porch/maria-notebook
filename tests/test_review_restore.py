@@ -441,17 +441,18 @@ class TestRestoreFromCodex:
         book, folder, runs = stored
         (runs / "a.csv").write_text("edited\n")
         aside = tmp_path / "other-drive"
-        real_rename, real_replace = os.rename, os.replace
+        real_rename, real_replace, real_link = os.rename, os.replace, os.link
 
         def cross(real):  # type: ignore[no-untyped-def]
-            def move(src: str, dst: str) -> None:
-                if str(dst).startswith(str(aside)):
+            def move(src: str, dst: str, **kw: object) -> None:
+                if str(dst).startswith(str(aside)) and not str(src).startswith(str(aside)):
                     raise OSError(errno.EXDEV, "Invalid cross-device link")
-                real(src, dst)
+                real(src, dst, **kw)
             return move
 
         monkeypatch.setattr(os, "rename", cross(real_rename))
         monkeypatch.setattr(os, "replace", cross(real_replace))
+        monkeypatch.setattr(os, "link", cross(real_link))
         done = store.restore(book, folder, ["M-0004"], aside=aside)
         assert (aside / "a.csv").read_text() == "edited\n" and (runs / "a.csv").read_text() == "t\n14\n"
         assert done["moved_aside"] == 1
@@ -765,3 +766,85 @@ class TestTheTokenComesFromTheSameReading:
         monkeypatch.setattr(claims, "view", view)
         run(book, ["a", "", "k", "k"])
         assert claims.current(book, "kinetics")["C1"]["reviewed_by"] is None
+
+
+class TestMovingAsideNeverOverwrites:
+    """A file that appears in the --aside folder during the fetch is kept (from Codex on 5cbedfc)."""
+
+    def test_an_aside_file_created_during_the_fetch_is_kept(
+            self, stored: tuple[journal.Notebook, store.Folder, Path], tmp_path: Path) -> None:
+        """Restore refuses; the new aside file and the changed file both stay as they are."""
+        book, folder, runs = stored
+        (runs / "a.csv").write_text("edited\n")
+        aside = tmp_path / "kept"
+        aside.mkdir()
+        real = folder.get
+
+        def get(name: str) -> bytes | None:
+            (aside / "a.csv").write_text("someone else's\n")
+            return real(name)
+
+        folder.get = get  # type: ignore[method-assign]
+        with pytest.raises(journal.JournalError, match="appeared"):
+            store.restore(book, folder, ["M-0004"], aside=aside)
+        assert (aside / "a.csv").read_text() == "someone else's\n"
+        assert (runs / "a.csv").read_text() == "edited\n"
+
+    def test_moving_aside_refuses_a_file_standing_at_the_target(self, tmp_path: Path) -> None:
+        """The move itself never replaces a file, even one created at the last moment."""
+        source, target = tmp_path / "s", tmp_path / "t"
+        source.write_text("edited")
+        target.write_text("someone else's")
+        with pytest.raises(FileExistsError):
+            store._move_aside(source, target)
+        assert target.read_text() == "someone else's" and source.read_text() == "edited"
+
+    def test_moving_aside_across_drives_refuses_a_file_at_the_target(
+            self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Across drives the copy is also put in place without replacing anything."""
+        import errno
+
+        source, target = tmp_path / "s", tmp_path / "aside" / "t"
+        target.parent.mkdir()
+        source.write_text("edited")
+        target.write_text("someone else's")
+        real_link = store.os.link
+
+        def link(src: str, dst: str, **kw: object) -> None:
+            if Path(src).parent != Path(dst).parent:
+                raise OSError(errno.EXDEV, "Invalid cross-device link")
+            real_link(src, dst, **kw)
+
+        monkeypatch.setattr(store.os, "link", link)
+        with pytest.raises(FileExistsError):
+            store._move_aside(source, target)
+        assert target.read_text() == "someone else's" and source.read_text() == "edited"
+        assert not list(target.parent.glob(".partial-*"))
+
+    def test_an_aside_file_created_after_the_last_check_is_kept(
+            self, stored: tuple[journal.Notebook, store.Folder, Path], tmp_path: Path,
+            monkeypatch: pytest.MonkeyPatch) -> None:
+        """A file written into --aside after the re-check, just before the move, is not replaced."""
+        book, folder, runs = stored
+        (runs / "a.csv").write_text("edited\n")
+        aside = (tmp_path / "kept").resolve()
+        aside.mkdir()
+        real_get, real_lexists = folder.get, store.os.path.lexists
+        fetched = []
+
+        def get(name: str) -> bytes | None:
+            fetched.append(name)
+            return real_get(name)
+
+        def lexists(path: object) -> bool:
+            # After the fetch, the move checks the aside folder exists just before moving into it.
+            if fetched and Path(str(path)) == aside and not (aside / "a.csv").exists():
+                (aside / "a.csv").write_text("someone else's\n")
+            return real_lexists(path)
+
+        folder.get = get  # type: ignore[method-assign]
+        monkeypatch.setattr(store.os.path, "lexists", lexists)
+        with pytest.raises(journal.JournalError, match="stopped part way"):
+            store.restore(book, folder, ["M-0004"], aside=aside)
+        assert (aside / "a.csv").read_text() == "someone else's\n"
+        assert (runs / "a.csv").read_text() == "edited\n"

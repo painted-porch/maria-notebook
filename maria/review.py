@@ -17,8 +17,8 @@ The same questions can be asked in a chat by an agent following the Maria skill;
 is the terminal form, for anyone keeping a notebook by hand.
 
 Every answer is recorded against the claim as it was shown: if another writer changes the
-claim while the person is answering, nothing is recorded, and the new version is shown and
-asked about instead.
+claim, or adds an entry on the topic, while the person is answering, nothing is recorded, and
+the claim is shown again, with the new evidence, and asked about instead.
 """
 
 from __future__ import annotations
@@ -47,8 +47,19 @@ def waiting(book: Notebook, topic: str) -> list[str]:
 
 def describe(book: Notebook, topic: str, cid: str) -> list[str]:
     """Return the lines that show a claim to the person reviewing it."""
-    claim = claims.current(book, topic)[cid]
-    titles = {e["id"]: e["title"] for e in book.entries()}
+    return shown(book, topic, cid)[0]
+
+
+def shown(book: Notebook, topic: str, cid: str) -> tuple[list[str], claims.Shown]:
+    """
+    Return the lines that show a claim, and the version they show (``claims.version``).
+
+    Both come from one reading of the notebook, so an answer is checked against exactly what
+    the person saw: the claim's words and the newer entries listed beside it.
+    """
+    state, stale, entries = claims.view(book, topic)
+    claim = state[cid]
+    titles = {e["id"]: e["title"] for e in entries}
     level = "background fact" if claim["kind"] == "background" else claim["strength"].replace("-", " ")
     lines = [f"{topic} {cid} · {level}" + (f" · role: {claim['role']}" if claim.get("role") else ""),
              f"  {claim['text']}"]
@@ -62,12 +73,12 @@ def describe(book: Notebook, topic: str, cid: str) -> list[str]:
         if ids:
             lines.append(f"  {label}:")
             lines += [f"    {eid} {titles.get(eid, '(not in this notebook)')}" for eid in ids]
-    newer = claims.stale(book, topic).get(cid)
+    newer = stale.get(cid, [])
     if newer:
         lines.append(f"  newer on the topic: {' '.join(newer)}")
     if claim["reviewed_by"]:
         lines.append(f"  last reviewed by {claim['reviewed_by']}; does it still stand?")
-    return lines
+    return lines, claims.version(claim, newer)
 
 
 def _required(ask: Callable[[str], str], prompt: str) -> str:
@@ -121,22 +132,23 @@ def session(book: Notebook, topic: str, author: str, ask: Callable[[str], str] |
         say(f"nothing to review on {topic}.")
         return done
     say(f"{len(queue)} claim{'' if len(queue) == 1 else 's'} on {topic} to review.")
-    def show(cid: str) -> int:
+    def show(cid: str) -> claims.Shown:
         """Show a claim and return the version shown, which every answer is checked against."""
-        for line in describe(book, topic, cid):
+        lines, version = shown(book, topic, cid)
+        for line in lines:
             say(line)
-        return claims.version(claims.current(book, topic)[cid])
+        return version
 
     try:
         for cid in queue:
             say()
-            shown = show(cid)
+            seen = show(cid)
             while True:
                 choice = ANSWERS.get(ask(PROMPT).strip().lower())
                 try:
                     if choice == "agree":
                         note = ask("Note (optional): ").strip()
-                        claims.review(book, topic, cid, author=author, note=note or None, shown=shown)
+                        claims.review(book, topic, cid, author=author, note=note or None, shown=seen)
                         done["agreed"] += 1
                     elif choice in ("stronger", "weaker"):
                         current = claims.current(book, topic)[cid]
@@ -149,22 +161,22 @@ def session(book: Notebook, topic: str, author: str, ask: Callable[[str], str] |
                             continue
                         why = _required(ask, "Why? ")
                         claims.revise(book, topic, cid, author=author, why=why, strength=new,
-                                      shown=shown)
+                                      shown=seen)
                         done["revised"] += 1
                         say("  Revised. Do you agree with it now?")
-                        shown = show(cid)
+                        seen = show(cid)
                         continue
                     elif choice == "change":
                         text = _required(ask, "New wording: ")
                         why = _required(ask, "Why? ")
-                        claims.revise(book, topic, cid, author=author, why=why, text=text, shown=shown)
+                        claims.revise(book, topic, cid, author=author, why=why, text=text, shown=seen)
                         done["revised"] += 1
                         say("  Revised. Do you agree with it now?")
-                        shown = show(cid)
+                        seen = show(cid)
                         continue
                     elif choice == "retire":
                         why = _required(ask, "Why does it no longer stand? ")
-                        claims.retire(book, topic, cid, author=author, why=why, shown=shown)
+                        claims.retire(book, topic, cid, author=author, why=why, shown=seen)
                         done["retired"] += 1
                     elif choice == "skip":
                         done["skipped"] += 1
@@ -180,9 +192,9 @@ def session(book: Notebook, topic: str, author: str, ask: Callable[[str], str] |
                         say(f"  {cid} was retired while you were answering ({now['retired_why']});"
                             " nothing was recorded for it.")
                         break
-                    say("  It changed while you were answering, so nothing was recorded."
-                        " Here it is now:")
-                    shown = show(cid)
+                    say("  It changed, or new entries arrived for it, while you were answering,"
+                        " so nothing was recorded. Here it is now:")
+                    seen = show(cid)
                     continue
                 except JournalError as refused:
                     say(f"  refused: {refused}")

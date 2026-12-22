@@ -32,6 +32,7 @@ keeper's machine) are neither sent nor expected in the storage.
 from __future__ import annotations
 
 import contextlib
+import errno
 import datetime
 import hashlib
 import hmac
@@ -562,6 +563,26 @@ def _writable(folder: Path, who: str) -> None:
         raise JournalError(f"{who}: {probe} cannot be written to; nothing was moved or restored")
 
 
+def _place(temp: Path | str, path: Path | str) -> None:
+    """
+    Put a staged copy at ``path``, never replacing a file that stands there.
+
+    A hard link creates the file only if nothing is at ``path``, in one step, so a file that
+    someone writes there at the last moment is kept and FileExistsError is raised. Where the
+    drive does not allow hard links, the check and the rename are two steps instead.
+    """
+    try:
+        os.link(temp, path)
+    except FileExistsError:
+        raise
+    except OSError:
+        if os.path.lexists(path):
+            raise FileExistsError(errno.EEXIST, "a file now stands here", str(path)) from None
+        os.replace(temp, path)
+        return
+    os.unlink(temp)
+
+
 def restore(book: Notebook, storage: Storage, ids: list[str] | None,
             aside: Path | None = None, keep_local: Iterable[Path] = ()) -> dict[str, int]:
     """
@@ -706,6 +727,12 @@ def restore(book: Notebook, storage: Storage, ids: list[str] | None,
     except BaseException:
         clean_up()
         raise
+    appeared = [rec["path"] for rec in missing if os.path.lexists(rec["path"])]
+    if appeared:
+        clean_up()
+        raise JournalError("these files appeared while the stored copies were fetched: "
+                           + ", ".join(appeared) + "; nothing was moved or restored, and they"
+                           " were left as they are. Run restore again to check them")
     done_paths: list[str] = []
     try:
         for source, target in moves:
@@ -713,7 +740,7 @@ def restore(book: Notebook, storage: Storage, ids: list[str] | None,
             shutil.move(str(source), str(target))
             done_paths.append(f"moved {source} to {target}")
         for path, temp in staged:
-            os.replace(temp, path)
+            _place(temp, path)
             done_paths.append(f"restored {path}")
     except BaseException as exc:
         for _, temp in staged:

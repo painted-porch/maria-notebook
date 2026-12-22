@@ -554,10 +554,10 @@ class TestStagingLeavesNothing:
         (runs / "y.csv").unlink()
         (runs / "z.csv").unlink()
 
-        def replace(src: str, dst: str) -> None:
+        def interrupt(src: str, dst: str) -> None:
             raise KeyboardInterrupt
 
-        monkeypatch.setattr(os, "replace", replace)
+        monkeypatch.setattr(os, "link", interrupt)
         with pytest.raises(KeyboardInterrupt):
             store.restore(book, folder, ["M-0004"])
         assert self.leftovers(runs) == []
@@ -643,3 +643,125 @@ class TestAnswersMatchWhatWasShown:
         reword(book)
         with pytest.raises(claims.ClaimChanged):
             claims.review(book, "kinetics", "C1", author="Jane Doe", shown=shown)
+
+
+class TestWhatWasShownIsOneSnapshot:
+    """The version an answer is checked against is read once, with the evidence shown
+    (from Codex and the independent review on 006f72f)."""
+
+    def test_a_revision_just_after_the_claim_is_drawn_is_caught(self, book: journal.Notebook) -> None:
+        """If C1 is revised after its lines were built but before the answer, agreement is refused."""
+        script = Script(["a", "", "k", "k"])
+        said = script.say
+
+        def say(text: str = "") -> None:
+            said(text)
+            if text == "  Activity falls at 50 C." and not getattr(say, "done", False):
+                say.done = True  # type: ignore[attr-defined]
+                reword(book)
+
+        review.session(book, "kinetics", author="Jane Doe", ask=script.ask, say=say)
+        assert claims.current(book, "kinetics")["C1"]["reviewed_by"] is None
+
+    def test_a_new_entry_on_the_topic_while_answering_is_shown_first(
+            self, book: journal.Notebook) -> None:
+        """Agreeing is refused if new evidence arrived unseen; the claim is shown again with it."""
+        def newer(nb: journal.Notebook) -> None:
+            nb.add({"title": "Extract C contradicts", "results": "r"}, author="J", topics=["kinetics"])
+        _, script = meddle(book, ["a", "fine", "k", "k"], "Note", newer)
+        assert claims.current(book, "kinetics")["C1"]["reviewed_by"] is None
+        assert "newer on the topic: M-0004" in "\n".join(script.said)
+
+    def test_after_seeing_the_new_entry_the_agreement_is_recorded(self, book: journal.Notebook) -> None:
+        """Once the person has been shown the new entry, agreeing records the review."""
+        def newer(nb: journal.Notebook) -> None:
+            nb.add({"title": "Extract C", "results": "r"}, author="J", topics=["kinetics"])
+        meddle(book, ["a", "fine", "a", "still holds", "k"], "Note", newer)
+        assert claims.current(book, "kinetics")["C1"]["reviewed_by"] == "Jane Doe"
+        assert "C1" not in claims.stale(book, "kinetics")
+
+    def test_an_entry_on_another_topic_does_not_interrupt(self, book: journal.Notebook) -> None:
+        """New work elsewhere in the notebook is not evidence for this topic."""
+        def elsewhere(nb: journal.Notebook) -> None:
+            nb.add({"title": "Unrelated", "results": "r"}, author="J", new_topics=["optics"])
+        done, _ = meddle(book, ["a", "fine", "k"], "Note", elsewhere)
+        assert done["agreed"] == 1
+
+
+class TestRestoreDoesNotOverwriteNewWork:
+    """A file that appears while stored copies are fetched is never overwritten (from Codex)."""
+
+    def test_a_file_created_during_the_fetch_is_kept(
+            self, stored: tuple[journal.Notebook, store.Folder, Path]) -> None:
+        """Restore refuses, the new file is untouched, and nothing is left behind."""
+        book, folder, runs = stored
+        (runs / "a.csv").unlink()
+        real = folder.get
+
+        def get(name: str) -> bytes | None:
+            (runs / "a.csv").write_text("new result\n")
+            return real(name)
+
+        folder.get = get  # type: ignore[method-assign]
+        with pytest.raises(journal.JournalError, match="appeared"):
+            store.restore(book, folder, ["M-0004"])
+        assert (runs / "a.csv").read_text() == "new result\n"
+        assert not list(runs.glob(".partial-*"))
+
+    def test_placing_a_copy_never_replaces_an_existing_file(self, tmp_path: Path) -> None:
+        """The final step refuses if a file stands at the destination, even at the last moment."""
+        temp, dest = tmp_path / "t", tmp_path / "d"
+        temp.write_text("restored")
+        dest.write_text("someone else's")
+        with pytest.raises(FileExistsError):
+            store._place(temp, dest)
+        assert dest.read_text() == "someone else's"
+
+    def test_placing_works_where_hard_links_are_not_allowed(
+            self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """On a drive without hard links the copy is still put in place."""
+        temp, dest = tmp_path / "t", tmp_path / "d"
+        temp.write_text("restored")
+
+        def no_links(*_: object) -> None:
+            raise PermissionError("links not allowed")
+
+        monkeypatch.setattr(store.os, "link", no_links)
+        store._place(temp, dest)
+        assert dest.read_text() == "restored" and not temp.exists()
+
+    def test_the_fallback_never_replaces_an_existing_file_either(
+            self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Without hard links, a file standing at the destination is still kept."""
+        temp, dest = tmp_path / "t", tmp_path / "d"
+        temp.write_text("restored")
+        dest.write_text("someone else's")
+
+        def no_links(*_: object) -> None:
+            raise PermissionError("links not allowed")
+
+        monkeypatch.setattr(store.os, "link", no_links)
+        with pytest.raises(FileExistsError):
+            store._place(temp, dest)
+        assert dest.read_text() == "someone else's"
+
+
+class TestTheTokenComesFromTheSameReading:
+    """The version checked is the one drawn, even if a change lands right after the reading."""
+
+    def test_a_change_just_after_the_reading_is_caught(
+            self, book: journal.Notebook, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A revision between reading the claim and drawing it does not slip into the token."""
+        real = claims.view
+        calls = []
+
+        def view(nb: journal.Notebook, topic: str):  # type: ignore[no-untyped-def]
+            got = real(nb, topic)
+            if not calls:
+                calls.append(1)
+                reword(nb)
+            return got
+
+        monkeypatch.setattr(claims, "view", view)
+        run(book, ["a", "", "k", "k"])
+        assert claims.current(book, "kinetics")["C1"]["reviewed_by"] is None

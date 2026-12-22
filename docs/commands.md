@@ -85,7 +85,7 @@ Asks, claim by claim, whether you agree with each adopted claim that waits for r
 Each claim is shown with its strength, role, story fields and the titles of the entries it cites.
 Answer `a` (agree, with an optional note), `s` or `w` (one step stronger or weaker, with the reason), `c` (new wording, with the reason), `r` (retire, with the reason), `k` (skip) or `q` (quit).
 Every answer is recorded under your name, exactly as the `maria claim` commands would record it.
-If someone else changes a claim while you are answering, nothing is recorded for it; the new version is shown and you are asked again.
+If someone else changes a claim, or adds an entry on the topic, while you are answering, nothing is recorded for it; the claim is shown again with the new evidence and you are asked again.
 
 ### `maria claims TOPIC [--all] [--stale] [--json]`
 

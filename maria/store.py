@@ -49,7 +49,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, Protocol
 
-from maria.journal import JournalError, Notebook
+from maria.journal import JournalError, Notebook, file_print
 
 #: Opens an HTTP request the way :func:`urllib.request.urlopen` does; replaced in tests.
 OPENER: Callable[..., Any] = urllib.request.urlopen
@@ -674,7 +674,7 @@ def restore(book: Notebook, storage: Storage, ids: list[str] | None,
                                " file belongs; move it, then restore")
         elif not os.path.lexists(path):
             missing.append(rec)
-        elif path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == rec["sha256"]:
+        elif path.is_file() and file_print(path)["sha256"] == rec["sha256"]:
             intact.append(rec)
         else:
             changed.append(rec)

@@ -871,3 +871,19 @@ class TestMovingAsideNeverOverwrites:
         assert target.is_symlink() and Path(store.os.readlink(target)) == elsewhere
         assert not store.os.path.lexists(source) and elsewhere.read_text() == "linked\n"
         assert not list(target.parent.glob(".partial-*"))
+
+
+class TestRestoreReadsFilesInPieces:
+    """Checking a file on disk never loads it whole (from Codex on cd41798)."""
+
+    def test_an_intact_file_is_checked_without_reading_it_whole(
+            self, stored: tuple[journal.Notebook, store.Folder, Path],
+            monkeypatch: pytest.MonkeyPatch) -> None:
+        """A file too big for memory is still found intact."""
+        book, folder, _ = stored
+
+        def too_big(self: Path) -> bytes:
+            raise MemoryError
+
+        monkeypatch.setattr(Path, "read_bytes", too_big)
+        assert store.restore(book, folder, ["M-0004"])["intact"] == 2

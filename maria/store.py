@@ -544,3 +544,99 @@ def check(book: Notebook, storage: Storage, keep_local: Iterable[Path] = ()) -> 
             problems.append(f"{rec['entry']}: the stored copy of {rec['path']} does not match"
                             " its record")
     return problems
+
+
+def restore(book: Notebook, storage: Storage, ids: list[str] | None,
+            aside: Path | None = None, keep_local: Iterable[Path] = ()) -> dict[str, int]:
+    """
+    Bring an entry's sealed data files back from storage, checked against their fingerprints.
+
+    A missing file is written back. A file that still matches its seal is left alone. A file
+    that was changed after it was recorded is never overwritten silently: without ``aside``
+    the restore is refused, and with it the changed file is moved into that folder under its
+    own name first. Every copy is fetched and checked before anything on disk is touched.
+
+    Parameters
+    ----------
+    book : Notebook
+        The notebook.
+    storage : Storage
+        Where the copies are.
+    ids : list[str] | None
+        The entries whose data to restore; None for every entry.
+    aside : Path | None
+        A folder to move changed files into, so their newer contents are kept.
+    keep_local : iterable of Path
+        Files never sent to storage, which therefore cannot be restored from it.
+
+    Returns
+    -------
+    dict[str, int]
+        ``restored``, ``intact`` and ``moved_aside``.
+
+    Raises
+    ------
+    JournalError
+        When an entry does not exist, a file was changed and no ``aside`` folder is given, a
+        file in ``aside`` already has that name, or a copy is missing from storage or does
+        not match its fingerprint. Nothing is written in any of these cases.
+    """
+    entries = book.entries()
+    known = {e["id"]: e for e in entries}
+    unknown = [i for i in ids or [] if i not in known]
+    if unknown:
+        raise JournalError(f"no such entries: {unknown}")
+    chosen = [known[i] for i in ids] if ids else entries
+    wanted: dict[str, dict[str, Any]] = {}
+    for entry in chosen:
+        for data in entry.get("data") or []:
+            wanted.setdefault(data["path"], {**data, "entry": entry["id"]})
+    keep = list(keep_local)
+    intact, missing, changed = [], [], []
+    for path_text, rec in wanted.items():
+        path = Path(path_text)
+        if not path.exists():
+            missing.append(rec)
+        elif hashlib.sha256(path.read_bytes()).hexdigest() == rec["sha256"]:
+            intact.append(rec)
+        else:
+            changed.append(rec)
+    if changed and aside is None:
+        raise JournalError("these files were changed after they were recorded: "
+                           + ", ".join(r["path"] for r in changed)
+                           + "; nothing was overwritten. Name a folder to keep the changed"
+                           " versions in with --aside DIR, and they are moved there first")
+    moves: list[tuple[Path, Path]] = []
+    if aside is not None:
+        aside = Path(aside).expanduser().resolve()
+        names: set[str] = set()
+        for rec in changed:
+            target = aside / Path(rec["path"]).name
+            if target.exists() or target.name in names:
+                raise JournalError(f"{target} already exists; nothing was moved or restored."
+                                   " Choose another --aside folder")
+            names.add(target.name)
+            moves.append((Path(rec["path"]), target))
+    bodies: list[tuple[Path, bytes]] = []
+    for rec in missing + changed:
+        if _kept(rec["path"], keep):
+            raise JournalError(f"{rec['entry']}: {rec['path']} is kept on the keeper's machine only,"
+                               " so storage has no copy to restore")
+        body = storage.get(key(rec["sha256"]))
+        if body is None:
+            raise JournalError(f"{rec['entry']}: storage {storage.name} has no copy of {rec['path']};"
+                               " nothing was restored")
+        if hashlib.sha256(body).hexdigest() != rec["sha256"]:
+            raise JournalError(f"{rec['entry']}: the stored copy of {rec['path']} does not match its"
+                               " fingerprint; nothing was restored")
+        bodies.append((Path(rec["path"]), body))
+    for source, target in moves:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(source, target)
+    for path, body in bodies:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle, temp = tempfile.mkstemp(dir=path.parent, prefix=".partial-")
+        with os.fdopen(handle, "wb") as sink:
+            sink.write(body)
+        os.replace(temp, path)
+    return {"restored": len(bodies), "intact": len(intact), "moved_aside": len(moves)}

@@ -28,11 +28,32 @@ B1   background          draft
      source: Any biochemistry textbook, the chapter on enzymes
 ```
 
-A colleague then looks at it and agrees:
+A colleague then reviews it, either by being asked:
+
+```bash
+maria review kinetics
+```
+
+```
+1 claim on kinetics to review.
+
+kinetics C1 · suggests · role: result
+  Catalase activity falls above 40 °C.
+  for:
+    M-0002 Catalase activity at three temperatures
+    M-0003 Second run at 50 °C
+Agree? [a]gree, [s]tronger, [w]eaker, [c]hange, [r]etire, s[k]ip, [q]uit: a
+Note (optional): agreed; repeat with a second extract before saying more
+1 agreed, 0 revised, 0 retired, 0 skipped
+```
+
+or directly:
 
 ```bash
 maria claim review kinetics C1 --note "agreed; repeat with a second extract before saying more"
 ```
+
+An agent keeping the notebook does the same in a chat: it puts each adopted claim to the person and records only the answer they give (see the [Maria skill](../skills/maria/SKILL.md)).
 
 Later a second extract gives the same result, so the claim is strengthened, with the reason:
 

@@ -73,6 +73,12 @@ maria add /abs/path/to/notebook/drafts/<file>.md --kind experiment --topic <topi
    - Exit status 5 means both: run `maria deploy`, then `maria store`.
 5. At the end of a day's work, or after a result the user may share, run `maria publish --anchor`.
 
+## Getting data back
+
+If a data file an entry recorded was lost or changed, `maria verify` names it and Maria refuses to write anything until it is fixed.
+Bring the sealed version back from storage with `maria restore <entry>`; if the file was changed, add `--aside <folder>` so the changed version is kept there first.
+Never overwrite or "fix" a recorded data file by hand.
+
 ## Corrections
 
 Never edit `entries.jsonl`, `anchors.jsonl`, anything in `claims/` or anything in `figures/`.
@@ -103,8 +109,13 @@ maria claim add <topic> "<one sentence>" --strength suggests --for M-0012 M-0015
    - Background facts from outside the notebook take `--background --source "<citation>"`.
    - Role, doubt and wording are optional; fill them when the topic may be presented or told.
 3. When the evidence changes, revise with the reason (`maria claim revise <topic> C2 --strength indicates --for ... --why "..."`), and retire a claim that no longer stands (`maria claim retire <topic> C3 --why "..."`). Never delete or rewrite a line of a claims log.
-4. Adopt the claims you would stand behind (`maria claim adopt <topic> C1`), then tell the user which claims wait for their review.
-   Never run `maria claim review`: the review is the person's.
+4. Adopt the claims you would stand behind (`maria claim adopt <topic> C1`), then ask the user in the chat whether they agree, one claim at a time.
+   Show the claim's full text, its strength, its role and its evidence IDs, and offer: agree, stronger, weaker, a change, or retire.
+   - When they agree, record their review: `maria claim review <topic> C1 --author "<their name>" --note "Agreed in chat, <date>"`.
+   - When they want it stronger, weaker or changed, revise it with their words as the reason (`--why "<their words>"`), then ask about the revised claim.
+   - When they retire it, retire it with their reason.
+   - Never record a review they did not give, and never run `maria claim review` on your own judgment.
+   At a terminal, `maria review <topic>` asks the same questions and records the answers.
 5. Publish, as for an entry.
 
 ## Rules

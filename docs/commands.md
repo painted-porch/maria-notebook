@@ -79,6 +79,13 @@ Changes a claim; the old version stays in the log and any review is cleared.
 Adopt a drafted claim; record that a person reviewed an adopted claim as it now stands; retire a claim for good, with the reason.
 Each takes `--author NAME` (default: the notebook's owner).
 
+### `maria review TOPIC [--author NAME]`
+
+Asks, claim by claim, whether you agree with each adopted claim that waits for review, and each reviewed claim that newer entries may have changed.
+Each claim is shown with its strength, role, story fields and the titles of the entries it cites.
+Answer `a` (agree, with an optional note), `s` or `w` (one step stronger or weaker, with the reason), `c` (new wording, with the reason), `r` (retire, with the reason), `k` (skip) or `q` (quit).
+Every answer is recorded under your name, exactly as the `maria claim` commands would record it.
+
 ### `maria claims TOPIC [--all] [--stale] [--json]`
 
 Lists a topic's claims as they stand.
@@ -121,6 +128,12 @@ Then copies new data to the storage and uploads the viewer, if `hosting.json` na
 `--anchor` writes an anchor first.
 `--no-deploy` pushes the record only.
 See [Publishing with git](publishing.md).
+
+### `maria restore [ID ...] [--aside DIR]`
+
+Brings the named entries' data files (every entry's, if none is named) back from storage, checking each against its fingerprint before anything is written.
+A missing file is restored and an intact one left alone.
+A file changed since it was recorded is never overwritten silently: the restore is refused unless `--aside DIR` names a folder, into which the changed version is moved first under its own name.
 
 ### `maria store`
 

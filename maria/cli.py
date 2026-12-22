@@ -54,7 +54,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from maria import __version__, claims, deploy, publish, site, store
+from maria import __version__, claims, deploy, publish, review, site, store
 from maria.journal import ADD_KINDS, JournalError, Notebook, find_notebook, parse_markdown
 
 
@@ -297,6 +297,13 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "retire":
             c.add_argument("--why", required=True, help="why it no longer stands")
         c.add_argument("--author", help=who)
+    ask = sub.add_parser("review", help="be asked, claim by claim, whether you agree")
+    ask.add_argument("topic")
+    ask.add_argument("--author", help="who is reviewing (default: the notebook's owner)")
+    back = sub.add_parser("restore", help="bring entries' sealed data files back from storage")
+    back.add_argument("entries", nargs="*", metavar="ID", help="the entries (default: every entry)")
+    back.add_argument("--aside", metavar="DIR",
+                      help="move files changed since they were recorded into this folder first")
     listing = sub.add_parser("claims", help="list a topic's claims as they stand")
     listing.add_argument("topic")
     listing.add_argument("--all", action="store_true", help="include retired claims")
@@ -416,6 +423,26 @@ def main(argv: list[str] | None = None) -> int:
                       + (f": {up['url']}" if up['url'] else " (its workers.dev address is off)"))
         elif args.command == "claim":
             _claim(book, args, author)
+        elif args.command == "review":
+            if args.topic not in book.known_topics():
+                raise JournalError(f"no such topic: {args.topic!r}; the notebook's topics are"
+                                   f" {book.known_topics()}")
+            done = review.session(book, args.topic, author=author)
+            print(", ".join(f"{n} {what}" for what, n in done.items()))
+        elif args.command == "restore":
+            problems = [p for p in book.verify(require_data=False)
+                        if "data file" not in p]
+            for problem in problems:
+                print(problem)
+            if problems:
+                print("not restored: the record does not verify", file=sys.stderr)
+                return 1
+            hosting, storage = _storage(book)
+            done = store.restore(book, storage, args.entries or None,
+                                 aside=Path(args.aside) if args.aside else None,
+                                 keep_local=hosting["keep_local"])
+            print(f"restored {_count(done['restored'], 'data file')}; {done['intact']} intact"
+                  + (f"; {done['moved_aside']} changed moved to {args.aside}" if done["moved_aside"] else ""))
         elif args.command == "claims":
             _claims(book, args)
         elif args.command == "store":

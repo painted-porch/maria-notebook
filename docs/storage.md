@@ -90,6 +90,21 @@ List those files or folders under `keep_local`, and they are neither sent nor ex
  "keep_local": ["~/restricted", "~/data/licensed-feed.csv"]}
 ```
 
+## Getting a file back
+
+If a data file is lost, or was changed after it was recorded, the stored copy brings back exactly what the entry sealed:
+
+```bash
+maria restore M-0042                       # that entry's data files
+maria restore M-0042 --aside ~/kept-edits  # first move any changed file into ~/kept-edits
+maria restore                              # every entry's missing files, on a new machine
+```
+
+Every copy is checked against its fingerprint before anything is written.
+A changed file is never overwritten silently: without `--aside` the restore is refused and says which files changed.
+A file that appears at a missing file's path, or in the `--aside` folder, while the copies are fetched is kept, and the restore is refused rather than writing over it.
+Files listed under `keep_local` are never in storage, so restore skips them; if one of them is missing or changed, restore says so and exits with status 1, because the record still does not verify.
+
 ## Checking the copies
 
 ```bash

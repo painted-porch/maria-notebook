@@ -31,21 +31,25 @@ keeper's machine) are neither sent nor expected in the storage.
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import datetime
 import hashlib
 import hmac
 import json
 import os
+import shutil
 import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 import xml.etree.ElementTree as ElementTree
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, Protocol
 
-from maria.journal import JournalError, Notebook
+from maria.journal import JournalError, Notebook, file_print
 
 #: Opens an HTTP request the way :func:`urllib.request.urlopen` does; replaced in tests.
 OPENER: Callable[..., Any] = urllib.request.urlopen
@@ -544,3 +548,237 @@ def check(book: Notebook, storage: Storage, keep_local: Iterable[Path] = ()) -> 
             problems.append(f"{rec['entry']}: the stored copy of {rec['path']} does not match"
                             " its record")
     return problems
+
+
+def _writable(folder: Path, who: str) -> None:
+    """Refuse unless ``folder`` exists as a writable folder, or could be created as one."""
+    probe = folder
+    while not os.path.lexists(probe):
+        if probe.parent == probe:
+            break
+        probe = probe.parent
+    if not probe.is_dir():
+        raise JournalError(f"{who}: {probe} is not a folder, so {folder} cannot be written;"
+                           " nothing was moved or restored")
+    if not os.access(probe, os.W_OK | os.X_OK):
+        raise JournalError(f"{who}: {probe} cannot be written to; nothing was moved or restored")
+
+
+#: Hard-link a symbolic link itself, not the file it points to, where the system allows it.
+_NO_FOLLOW: dict[str, bool] = {"follow_symlinks": False} if os.link in os.supports_follow_symlinks else {}
+
+
+def _place(temp: Path | str, path: Path | str) -> None:
+    """
+    Put a staged copy at ``path``, never replacing a file that stands there.
+
+    A hard link creates the file only if nothing is at ``path``, in one step, so a file that
+    someone writes there at the last moment is kept and FileExistsError is raised. Where the
+    drive does not allow hard links, the check and the rename are two steps instead.
+    """
+    try:
+        os.link(temp, path, **_NO_FOLLOW)
+    except FileExistsError:
+        raise
+    except OSError:
+        if os.path.lexists(path):
+            raise FileExistsError(errno.EEXIST, "a file now stands here", str(path)) from None
+        os.replace(temp, path)
+        return
+    os.unlink(temp)
+
+
+def _move_aside(source: Path, target: Path) -> None:
+    """
+    Move a changed file to ``target``, never replacing a file that stands there.
+
+    On one drive the file is hard-linked at ``target``, which fails if anything is there, and
+    then removed from ``source``. Across drives it is copied to a new temporary name beside
+    ``target`` (a symbolic link is copied as a link) and put in place the same way
+    (``_place``). A file found at ``target`` raises
+    FileExistsError and ``source`` is left as it was.
+    """
+    try:
+        os.link(source, target, **_NO_FOLLOW)
+    except FileExistsError:
+        raise
+    except OSError:
+        temp = target.parent / f".partial-{uuid.uuid4().hex}"
+        try:
+            shutil.copy2(source, temp, follow_symlinks=False)
+            _place(temp, target)
+        except BaseException:
+            Path(temp).unlink(missing_ok=True)
+            raise
+    os.unlink(source)
+
+
+def restore(book: Notebook, storage: Storage, ids: list[str] | None,
+            aside: Path | None = None, keep_local: Iterable[Path] = ()) -> dict[str, int]:
+    """
+    Bring an entry's sealed data files back from storage, checked against their fingerprints.
+
+    A missing file is written back. A file that still matches its seal is left alone. A file
+    that was changed after it was recorded is never overwritten silently: without ``aside``
+    the restore is refused, and with it the changed file is moved into that folder under its
+    own name first (across drives if need be). Every copy is fetched, checked and staged in
+    a temporary file beside its destination before any file is moved or replaced, so memory
+    holds one file at a time and a refusal leaves nothing behind.
+
+    Parameters
+    ----------
+    book : Notebook
+        The notebook.
+    storage : Storage
+        Where the copies are.
+    ids : list[str] | None
+        The entries whose data to restore; None for every entry.
+    aside : Path | None
+        A folder to move changed files into, so their newer contents are kept.
+    keep_local : iterable of Path
+        Files never sent to storage, which therefore cannot be restored and are skipped.
+
+    Returns
+    -------
+    dict[str, int]
+        ``restored``, ``intact``, ``moved_aside`` and ``kept_local`` (files kept on the
+        keeper's machine only, which storage never holds and which are skipped).
+
+    Raises
+    ------
+    JournalError
+        When an entry does not exist, a folder stands where a file belongs, a file was
+        changed and no ``aside`` folder is given, ``aside`` is not a folder or already has
+        that name, a folder to write into is blocked or not writable, or a copy is missing
+        from storage or does not match its fingerprint. Nothing is written in any of these
+        cases; an error from the system part way through is reported with what was done.
+    """
+    entries = book.entries()
+    known = {e["id"]: e for e in entries}
+    unknown = [i for i in ids or [] if i not in known]
+    if unknown:
+        raise JournalError(f"no such entries: {unknown}")
+    chosen = [known[i] for i in ids] if ids else entries
+    wanted: dict[str, dict[str, Any]] = {}
+    for entry in chosen:
+        for data in entry.get("data") or []:
+            wanted.setdefault(data["path"], {**data, "entry": entry["id"]})
+    keep = list(keep_local)
+    intact, missing, changed, kept = [], [], [], []
+    for path_text, rec in wanted.items():
+        path = Path(path_text)
+        if _kept(path_text, keep):
+            kept.append(rec)
+        elif path.is_dir():
+            raise JournalError(f"{rec['entry']}: a folder now stands at {path}, where a recorded data"
+                               " file belongs; move it, then restore")
+        elif not os.path.lexists(path):
+            missing.append(rec)
+        elif path.is_file() and file_print(path)["sha256"] == rec["sha256"]:
+            intact.append(rec)
+        else:
+            changed.append(rec)
+    if changed and aside is None:
+        raise JournalError("these files were changed after they were recorded: "
+                           + ", ".join(r["path"] for r in changed)
+                           + "; nothing was overwritten. Name a folder to keep the changed"
+                           " versions in with --aside DIR, and they are moved there first")
+    moves: list[tuple[Path, Path]] = []
+    if aside is not None and changed:
+        aside = Path(aside).expanduser().resolve()
+        if os.path.lexists(aside) and not aside.is_dir():
+            raise JournalError(f"--aside {aside} is not a folder; nothing was moved or restored")
+        _writable(aside, "--aside")
+        names: set[str] = set()
+        for rec in changed:
+            target = aside / Path(rec["path"]).name
+            if os.path.lexists(target) or target.name in names:
+                raise JournalError(f"{target} already exists; nothing was moved or restored."
+                                   " Choose another --aside folder")
+            names.add(target.name)
+            moves.append((Path(rec["path"]), target))
+    targets = {Path(rec["path"]).resolve() for rec in missing + changed}
+    if aside is not None and changed:
+        clash = [t for t in targets if t == aside or t in aside.parents]
+        if clash:
+            raise JournalError(f"--aside {aside} is, or lies inside, {clash[0]}, which is being"
+                               " restored; nothing was moved or restored. Choose another --aside folder")
+    for _, target in moves:
+        if target.resolve() in targets:
+            raise JournalError(f"{target} is also being restored, so a changed file moved there would"
+                               " be overwritten; nothing was moved or restored. Choose another"
+                               " --aside folder")
+    for rec in missing + changed:
+        _writable(Path(rec["path"]).parent, rec["entry"])
+    umask = os.umask(0)
+    os.umask(umask)
+    staged: list[tuple[Path, str]] = []
+    made: list[Path] = []
+
+    def clean_up() -> None:
+        """Remove every staged copy and every folder this restore created, newest first."""
+        for _, temp in staged:
+            Path(temp).unlink(missing_ok=True)
+        for folder in reversed(made):
+            with contextlib.suppress(OSError):
+                folder.rmdir()
+
+    def make_folders(folder: Path) -> None:
+        """Create ``folder`` and any missing parents, remembering each one created."""
+        missing_parents = []
+        while not os.path.lexists(folder):
+            missing_parents.append(folder)
+            folder = folder.parent
+        for new in reversed(missing_parents):
+            new.mkdir()
+            made.append(new)
+
+    try:
+        for rec in missing + changed:
+            body = storage.get(key(rec["sha256"]))
+            if body is None:
+                raise JournalError(f"{rec['entry']}: storage {storage.name} has no copy of"
+                                   f" {rec['path']}; nothing was restored")
+            if hashlib.sha256(body).hexdigest() != rec["sha256"]:
+                raise JournalError(f"{rec['entry']}: the stored copy of {rec['path']} does not match"
+                                   " its fingerprint; nothing was restored")
+            path = Path(rec["path"])
+            mode = path.stat().st_mode & 0o777 if path.is_file() else 0o666 & ~umask
+            make_folders(path.parent)
+            handle, temp = tempfile.mkstemp(dir=path.parent, prefix=".partial-")
+            staged.append((path, temp))
+            with os.fdopen(handle, "wb") as sink:
+                sink.write(body)
+            os.chmod(temp, mode)
+            del body
+    except OSError as exc:
+        clean_up()
+        raise JournalError(f"could not stage the restored copies ({exc}); nothing was restored") from exc
+    except BaseException:
+        clean_up()
+        raise
+    appeared = [rec["path"] for rec in missing if os.path.lexists(rec["path"])]
+    appeared += [str(target) for _, target in moves if os.path.lexists(target)]
+    if appeared:
+        clean_up()
+        raise JournalError("these files appeared while the stored copies were fetched: "
+                           + ", ".join(appeared) + "; nothing was moved or restored, and they"
+                           " were left as they are. Run restore again to check them")
+    done_paths: list[str] = []
+    try:
+        for source, target in moves:
+            make_folders(target.parent)
+            _move_aside(source, target)
+            done_paths.append(f"moved {source} to {target}")
+        for path, temp in staged:
+            _place(temp, path)
+            done_paths.append(f"restored {path}")
+    except BaseException as exc:
+        for _, temp in staged:
+            Path(temp).unlink(missing_ok=True)
+        if isinstance(exc, OSError):
+            raise JournalError(f"restoring stopped part way ({exc}); done so far: "
+                               + ("; ".join(done_paths) or "nothing")) from exc
+        raise
+    return {"restored": len(staged), "intact": len(intact), "moved_aside": len(moves),
+            "kept_local": len(kept)}

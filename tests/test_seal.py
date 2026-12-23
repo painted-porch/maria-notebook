@@ -785,3 +785,80 @@ class TestViewer:
         """Imaging has no log, so its page is as before."""
         page = (self.build(ready, tmp_path) / "topic-imaging.html").read_text()
         assert "<h2>Claims</h2>" not in page
+
+
+MISSING = object()
+#: The values every field is set to in turn: missing, None, a string, an int, a list, a dict.
+ODD_VALUES = [MISSING, None, "one", 7, [], {}]
+
+
+def rewrite_log_line(book: journal.Notebook, seq: int, field: str, value: Any) -> None:
+    """Set one field of one claims-log line, re-hash it (unless the field is its hash) and re-chain."""
+    path = book.root / "claims" / "kinetics.jsonl"
+    lines = [json.loads(line) for line in path.read_text().splitlines()]
+    target = lines[seq - 1]
+    if value is MISSING:
+        target.pop(field, None)
+    else:
+        target[field] = value
+    if field != "hash":
+        target["hash"] = journal.entry_hash(target)
+    for before, after in zip(lines[seq - 1:], lines[seq:], strict=False):
+        after["prev_hash"] = before.get("hash")
+        after["hash"] = journal.entry_hash(after)
+    path.write_text("".join(json.dumps(line, ensure_ascii=False) + "\n" for line in lines))
+
+
+def _targets() -> list[tuple[str, int, str]]:
+    """Every field of the seals record, of each of the two sealed claims, and of the sealed log line."""
+    found = [("record", 0, f) for f in seal.RECORD_FIELDS]
+    found += [("claim", n, f) for n in (0, 1) for f in seal.CLAIM_FIELDS]
+    fields = ("seq", "at", "topic", "action", "claim", "author", "note", "entries", "prev_hash",
+              "hash")
+    found += [("log", 0, f) for f in fields]  # the sealed line, with the seal's log_hash following it
+    found += [("log", 1, f) for f in fields]  # the line written after the seal
+    return found
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("value", ODD_VALUES, ids=["missing", "none", "str", "int", "list", "dict"])
+@pytest.mark.parametrize("where, n, field", _targets())
+def test_no_odd_value_crashes_verify_or_the_viewer(ready: journal.Notebook, tmp_path: Path,
+                                                   where: str, n: int, field: str,
+                                                   value: Any) -> None:
+    """Any field of a seal, its claims or its log line, set to any type, is reported, never a crash."""
+    made = seal.seal(ready, "kinetics", "AAMAS 2027", author="J")
+    claims.add(ready, "kinetics", "after the seal", strength="may", supporting=["M-0002"], author="A")
+    if where == "log":
+        seq = made["seals"]["log_seq"] + n
+        original = log_lines(ready)[seq - 1].get(field, MISSING)
+        rewrite_log_line(ready, seq, field, value)
+        if n == 0:
+            moved = log_lines(ready)[seq - 1].get("hash")
+            rewrite(ready, made["id"], lambda e: e["seals"].update(log_hash=moved))
+    else:
+        held = made["seals"] if where == "record" else made["seals"]["claims"][n]
+        original = held.get(field, MISSING)
+
+        def change(e: dict[str, Any]) -> None:
+            part = e["seals"] if where == "record" else e["seals"]["claims"][n]
+            if value is MISSING:
+                part.pop(field)
+            else:
+                part[field] = value
+
+        rewrite(ready, made["id"], change)
+    problems = ready.verify()
+    site.build(ready, tmp_path / "out")
+    ready.render()
+    unchanged = value is not MISSING and type(value) is type(original) and value == original
+    if not unchanged and (where, n, field, type(value)) not in UNDETECTABLE:
+        assert problems
+
+
+#: Changes that keep a re-chained claims log valid, so nothing can tell them from honest lines:
+#: free text that stays text, an optional note left out, and a later line's entry count that
+#: stays a plausible number. A claims log is protected against such a rewrite by its pushed
+#: history, not by verify (see docs/integrity.md).
+UNDETECTABLE = {("log", 0, "at", str), ("log", 1, "at", str), ("log", 1, "author", str),
+                ("log", 1, "note", str), ("log", 1, "note", object), ("log", 1, "entries", int)}

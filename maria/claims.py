@@ -102,6 +102,9 @@ def read_log(path: Path, topic: str, known: set[str] | None = None) -> tuple[lis
         if not isinstance(event.get("entries"), int) or isinstance(event.get("entries"), bool) \
                 or event["entries"] < 0:
             problems.append(f"{name}: line {n} has no valid entry count")
+        if not isinstance(event.get("at"), str) or not isinstance(event.get("author"), str) \
+                or not isinstance(event.get("note", ""), str):
+            problems.append(f"{name}: line {n} has a time, author or note that is not text")
         if known is not None:
             raw = event.get("changes")
             changes: dict[str, Any] = raw if isinstance(raw, dict) else {}

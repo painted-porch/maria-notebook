@@ -254,8 +254,9 @@ class _Replay:
     one before; a seal naming an earlier line (only a hand-written one can) starts again.
     """
 
-    def __init__(self, lines: list[dict[str, Any]]) -> None:
+    def __init__(self, lines: list[dict[str, Any]], problems: list[str]) -> None:
         self.lines = lines
+        self.unreadable = problems[0] if problems else None
         self.state: dict[str, dict[str, Any]] = {}
         self.done = 0
         self.trouble: str | None = None
@@ -361,9 +362,12 @@ def _check(book: Notebook, entry: dict[str, Any], index: int, entries: list[dict
         problems.append(f"{eid}: the synthesis supersedes {sealed['supersedes'] or 'nothing'},"
                         f" but the previous synthesis of {topic} is {before or 'none'}")
     if topic not in logs:
-        logs[topic] = _Replay(claims.read_log(claims.log_path(book, topic), topic)[0])
+        logs[topic] = _Replay(*claims.read_log(claims.log_path(book, topic), topic))
     log = logs[topic]
     seq, name = sealed["log_seq"], f"{claims.FOLDER}/{topic}.jsonl"
+    if log.unreadable:
+        return [*problems, f"{eid}: the synthesis cannot be checked, because {name} does not"
+                           f" verify ({log.unreadable})"]
     if seq > len(log.lines):
         return [*problems, f"{eid}: the synthesis seals line {seq} of {name}, which the log does"
                            " not have (a line was removed)"]

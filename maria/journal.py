@@ -874,6 +874,11 @@ def add_topics(topics: dict[str, list[str]], entry: dict[str, Any]) -> None:
                 held.append(lab["topic"])
 
 
+def _ids(value: Any) -> str:
+    """Show a sealed list of entry IDs, or whatever a malformed record holds instead."""
+    return ", ".join(str(v) for v in value) if isinstance(value, list) else str(value)
+
+
 def _render_synthesis(entry: dict[str, Any]) -> list[str]:
     """Return the Markdown lines that show what a synthesis entry sealed."""
     sealed = entry.get("seals")
@@ -890,8 +895,8 @@ def _render_synthesis(entry: dict[str, Any]) -> list[str]:
             level, evidence = "background", f"source: {c.get('source')}"
         else:
             level = str(c.get("strength"))
-            evidence = "for " + ", ".join(c.get("for") or []) + (
-                "; against " + ", ".join(c["against"]) if c.get("against") else "")
+            evidence = "for " + _ids(c.get("for")) + (
+                "; against " + _ids(c["against"]) if c.get("against") else "")
         out.append(f"- {c.get('id')} ({level}): {c.get('text')} ({evidence}; reviewed by"
                    f" {c.get('reviewed_by')})")
     return out

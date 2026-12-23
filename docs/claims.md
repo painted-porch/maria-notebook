@@ -124,7 +124,7 @@ maria seal kinetics --for "Lab meeting, 12 January"
 ```
 
 ```
-M-0008 written: Synthesis of Kinetics for Lab meeting, 12 January; seals 1 claim (line 8 of claims/kinetics.jsonl)
+M-0008 written: Synthesis of Kinetics for Lab meeting, 12 January; seals 1 claim (line 6 of claims/kinetics.jsonl)
 ```
 
 Maria also refuses to seal when the record does not verify, when the topic does not exist, when it has no adopted claims, and when an adopted claim has newer entries beside it.
@@ -143,16 +143,17 @@ maria seal kinetics --for "Poster, Example Conference"
 ```
 
 ```
-M-0010 written: Synthesis of Kinetics for Poster, Example Conference; seals 1 claim (line 9 of claims/kinetics.jsonl), supersedes M-0008
+M-0010 written: Synthesis of Kinetics for Poster, Example Conference; seals 1 claim (line 7 of claims/kinetics.jsonl), supersedes M-0008
 ```
 
 Each seal names the one it supersedes.
-The viewer's topic page shows the claims as they stand under "Sealed: <date>, for Poster, Example Conference (M-0010)", and says so if the claims have changed since.
+The viewer's topic page shows the claims as they stand under "Sealed: <date>, for Poster, Example Conference (M-0010)".
+It says so when the adopted claims differ from the sealed ones, or when newer entries may change them; a new draft alone changes nothing that was sealed.
 The page of M-0008 shows the claims it sealed and "Superseded by M-0010".
 
-`maria verify` checks every seal: the claims log still has the sealed line with the same hash, that line was the last one when the seal was written, replaying the log up to it gives exactly the sealed claims, every sealed claim had been reviewed, and the seal names the topic's previous seal (or none, for the first).
+`maria verify` checks every seal against every rule `maria seal` follows, so a seal written by hand is caught: it holds exactly the fields a seal writes and the title its topic and occasion give; the claims log still has the sealed line with the same hash, and that line was the last one when the seal was written; replaying the log up to it gives exactly the sealed claims, every field; every sealed claim had been reviewed and none was stale when sealed; and the seal names the topic's previous seal (or none, for the first).
 A seal cannot be corrected with `maria correct`, and it cannot be cited as evidence for a claim; to change what is sealed, change the claims and seal again.
-A seal belongs to exactly the topic it sealed, because the chain of seals that supersede each other depends on it, so `maria label` refuses to add a topic to a seal or take one off, and `maria verify` reports a label written by hand that names one.
+A seal belongs to exactly the topic it sealed, because the chain of seals that supersede each other depends on it, so `maria label` refuses to add a topic to a seal or take one off, and `maria verify` reports a label or correction written by hand that names one.
 
 ## For other tools
 

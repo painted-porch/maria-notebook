@@ -582,18 +582,37 @@ def _stale(book: Notebook, topic: str, state: dict[str, dict[str, Any]],
         if claim["status"] == "retired":
             continue
         cited = set(claim["for"]) | set(claim["against"])
-        newer = []
-        for entry in entries[claim["seen"]:]:
-            if entry["kind"] == "synthesis":
-                continue
-            corrects = (entry.get("corrects") or {}).get("id")
-            labels = entry.get("labels") or {}
-            if (topic in topics[entry["id"]] or corrects in cited
-                    or (entry["kind"] == "label" and labels.get("topic") == topic)):
-                newer.append(entry["id"])
+        newer = [e["id"] for e in entries[claim["seen"]:] if touches(e, topic, cited, topics)]
         if newer:
             found[cid] = newer
     return found
+
+
+def touches(entry: dict[str, Any], topic: str, cited: set[str],
+            topics: dict[str, list[str]]) -> bool:
+    """
+    True when a newer entry may change a claim on ``topic`` that cites ``cited``.
+
+    It is on the topic, labels an entry onto or off the topic, or corrects a cited entry;
+    a synthesis entry never is, since it records the claims rather than adding evidence.
+
+    Parameters
+    ----------
+    entry : dict[str, Any]
+        An entry written after the claim was last added, revised or reviewed.
+    topic : str
+        The claim's topic.
+    cited : set[str]
+        The entries the claim cites, for and against.
+    topics : dict[str, list[str]]
+        Entry ID to topics, as :meth:`maria.journal.Notebook.topics_of` gives them.
+    """
+    if entry["kind"] == "synthesis":
+        return False
+    corrects = (entry.get("corrects") or {}).get("id")
+    labels = entry.get("labels") or {}
+    return (topic in topics[entry["id"]] or corrects in cited
+            or (entry["kind"] == "label" and labels.get("topic") == topic))
 
 
 def verify(book: Notebook) -> list[str]:

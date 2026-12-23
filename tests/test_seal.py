@@ -69,18 +69,25 @@ def rewrite(book: journal.Notebook, entry_id: str, change: Callable[[dict[str, A
     book.entries_path.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries))
 
 
-def forge(book: journal.Notebook, **changes: Any) -> dict[str, Any]:
-    """Write a kinetics synthesis by hand, past every refusal, as a well-hashed forgery would be."""
+def forge(book: journal.Notebook, entry: dict[str, Any] | None = None,
+          **changes: Any) -> dict[str, Any]:
+    """Write a kinetics synthesis by hand, past every refusal, as a well-hashed forgery would be.
+
+    ``changes`` replace parts of the seals record and ``entry`` parts of the entry itself.
+    """
     lines = log_lines(book)
     state, _ = claims.replay(lines)
+    earlier = seal.syntheses(book.entries(), "kinetics")
     sealed: dict[str, Any] = {"topic": "kinetics", "occasion": "a forged talk",
                               "log_seq": lines[-1]["seq"], "log_hash": lines[-1]["hash"],
-                              "claims": seal.snapshot(state), "supersedes": None}
+                              "claims": seal.snapshot(state),
+                              "supersedes": earlier[-1]["id"] if earlier else None}
     sealed.update(changes)
+    fields: dict[str, Any] = {"kind": "synthesis", "title": "Synthesis of Kinetics for a forged talk",
+                              "seals": sealed, "data": [], "refs": [], "topics": ["kinetics"]}
+    fields.update(entry or {})
     with book._locked():
-        return book._append_locked({"kind": "synthesis", "title": "Forged", "seals": sealed,
-                                    "data": [], "refs": [], "topics": ["kinetics"]}, "Forger",
-                                   verified=True)
+        return book._append_locked(fields, "Forger", verified=True)
 
 
 def problems_of(book: journal.Notebook, entry_id: str) -> list[str]:
@@ -383,6 +390,119 @@ class TestVerify:
         rewrite(ready, entry["id"], lambda e: e.update(topics=["imaging"]))
         assert any("malformed (its topics" in p for p in problems_of(ready, entry["id"]))
 
+    def test_a_forged_seal_of_stale_claims_is_reported(self, ready: journal.Notebook) -> None:
+        """A seal written by hand over claims that a newer entry made stale is caught."""
+        ready.add({"title": "Contrary run", "results": "r"}, author="J", topics=["kinetics"])
+        entry = forge(ready)
+        assert any("C1" in p and "stale" in p for p in problems_of(ready, entry["id"]))
+
+    def test_an_honest_seal_after_a_fresh_review_is_not_called_stale(
+            self, ready: journal.Notebook) -> None:
+        """Staleness is judged as of the seal, so later entries do not taint an earlier seal."""
+        seal.seal(ready, "kinetics", "Lab meeting", author="J")
+        ready.add({"title": "Third run", "results": "r"}, author="J", topics=["kinetics"])
+        for cid in ("C1", "B1"):
+            claims.review(ready, "kinetics", cid, author="Reviewer")
+        seal.seal(ready, "kinetics", "AAMAS 2027", author="J")
+        ready.add({"title": "Fourth run", "results": "r"}, author="J", topics=["kinetics"])
+        assert ready.verify() == []
+
+    @pytest.mark.parametrize("entry, fragment", [
+        ({"results": "We cured it."}, "results"),
+        ({"refs": ["M-0001"]}, "refs"),
+        ({"data": [{"path": "/x", "bytes": 1, "sha256": "0" * 64}]}, "data"),
+        ({"figures": []}, "figures"),
+        ({"title": "Synthesis of Imaging for a Nobel lecture"}, "title"),
+        ({"topics": ["kinetics", "imaging"]}, "topics"),
+    ])
+    def test_a_seal_with_more_than_a_seal_holds_is_reported(
+            self, ready: journal.Notebook, entry: dict[str, Any], fragment: str) -> None:
+        """No section text, references, data or wrong title can ride in a synthesis entry."""
+        made = forge(ready, entry=entry)
+        assert any("malformed" in p and fragment in p for p in problems_of(ready, made["id"]))
+
+    def test_an_extra_field_in_the_seals_record_is_reported(self, ready: journal.Notebook) -> None:
+        """The seals record holds exactly what seal writes."""
+        made = forge(ready, note="ignore the claims")
+        assert any("malformed" in p and "note" in p for p in problems_of(ready, made["id"]))
+
+    def test_an_occasion_with_spaces_around_it_is_reported(self, ready: journal.Notebook) -> None:
+        """seal strips the occasion, so a padded one was not written by seal."""
+        made = forge(ready, entry={"title": "Synthesis of Kinetics for  talk "}, occasion=" talk ")
+        assert any("occasion" in p for p in problems_of(ready, made["id"]))
+
+    def test_a_seal_with_no_author_is_reported(self, ready: journal.Notebook) -> None:
+        """A seal names who sealed it."""
+        made = seal.seal(ready, "kinetics", "AAMAS 2027", author="J")
+        rewrite(ready, made["id"], lambda e: e.update(author=""))
+        assert any("author" in p for p in problems_of(ready, made["id"]))
+
+    def test_seal_refuses_an_empty_author(self, ready: journal.Notebook) -> None:
+        """The command names who seals; an empty name is refused, as verify would report it."""
+        with pytest.raises(journal.JournalError, match="who"):
+            seal.seal(ready, "kinetics", "AAMAS 2027", author=" ")
+
+    @pytest.mark.parametrize("field", seal.CLAIM_FIELDS)
+    def test_a_sealed_claim_missing_a_field_is_reported(self, ready: journal.Notebook,
+                                                        field: str) -> None:
+        """Every sealed claim field is present, even when its value is None."""
+        made = seal.seal(ready, "kinetics", "AAMAS 2027", author="J")
+        rewrite(ready, made["id"], lambda e: e["seals"]["claims"][1].pop(field))
+        assert any(field in p for p in problems_of(ready, made["id"]))
+
+    def test_a_claim_sealed_twice_is_reported(self, ready: journal.Notebook) -> None:
+        """A duplicated claim is named as such."""
+        made = seal.seal(ready, "kinetics", "AAMAS 2027", author="J")
+        rewrite(ready, made["id"], lambda e: e["seals"]["claims"].append(dict(e["seals"]["claims"][0])))
+        assert any("twice" in p for p in problems_of(ready, made["id"]))
+
+    @pytest.mark.parametrize("field", ["topic", "occasion", "log_seq", "log_hash", "claims",
+                                       "supersedes"])
+    def test_a_seals_record_missing_a_field_is_reported_not_a_crash(
+            self, ready: journal.Notebook, field: str) -> None:
+        """Deleting any required field of the record gives problems, never an exception."""
+        seal.seal(ready, "kinetics", "Lab meeting", author="J")
+        made = seal.seal(ready, "kinetics", "AAMAS 2027", author="J")
+        rewrite(ready, made["id"], lambda e: e["seals"].pop(field))
+        assert any("malformed" in p and field in p for p in problems_of(ready, made["id"]))
+
+    @pytest.mark.parametrize("field", ["title", "seals", "data", "refs", "topics", "author"])
+    def test_a_synthesis_missing_an_entry_field_is_reported_not_a_crash(
+            self, ready: journal.Notebook, field: str) -> None:
+        """Deleting any field of the entry seal writes gives problems, never an exception."""
+        made = seal.seal(ready, "kinetics", "AAMAS 2027", author="J")
+        rewrite(ready, made["id"], lambda e: e.pop(field))
+        assert any(field in p for p in problems_of(ready, made["id"]))
+
+    def test_verify_replays_each_claims_log_once(self, ready: journal.Notebook,
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+        """Many seals cost one replay of the log, not one replay each."""
+        for n in range(5):
+            claims.add(ready, "kinetics", f"draft {n}", strength="may", supporting=["M-0002"],
+                       author="A")
+            seal.seal(ready, "kinetics", f"talk {n}", author="J")
+        calls = {"n": 0}
+        real = claims._apply
+
+        def counted(state: dict[str, dict[str, Any]], event: dict[str, Any]) -> str | None:
+            calls["n"] += 1
+            return real(state, event)
+
+        monkeypatch.setattr(claims, "_apply", counted)
+        assert seal.verify(ready, ready.entries()) == [] and calls["n"] == len(log_lines(ready))
+
+    def test_a_hand_written_correction_of_a_synthesis_is_reported(
+            self, ready: journal.Notebook) -> None:
+        """Like a label, a correction written around the command may not name a seal."""
+        made = seal.seal(ready, "kinetics", "talk", author="J")
+        with ready._locked():
+            fix = ready._append_locked(
+                {"kind": "correction", "title": f"Correction to {made['id']}",
+                 "corrects": {"id": made["id"], "field": "title", "was": "talk", "now": "keynote",
+                              "why": "w"},
+                 "data": [], "refs": [made["id"]], "topics": ["kinetics"]}, "Forger", verified=True)
+        assert any(made["id"] in p and "correct" in p for p in problems_of(ready, fix["id"]))
+
     def test_an_old_notebook_still_verifies(self, tmp_path: Path) -> None:
         """A notebook written before seals (entries without topics or code, a claims log) verifies."""
         nb = journal.Notebook.create(tmp_path / "old", owner="Jane Doe", lab="Example Lab", project="P")
@@ -498,23 +618,83 @@ class TestViewer:
         assert (f"Sealed: {newest['recorded_at'][:10]}, for AAMAS 2027" in sealed
                 and f'<a href="{newest["id"]}.html">' in sealed and "Lab meeting" not in sealed)
 
-    def test_the_topic_page_says_when_claims_changed_since_the_seal(
+    def sealed_line(self, book: journal.Notebook, tmp_path: Path) -> str:
+        """The topic page's Sealed paragraph."""
+        page = (self.build(book, tmp_path) / "topic-kinetics.html").read_text()
+        line = page[page.index("Sealed:"):]
+        return line[:line.index("</p>")]
+
+    def test_a_new_draft_does_not_say_the_sealed_claims_changed(
             self, ready: journal.Notebook, tmp_path: Path) -> None:
-        """A claims-log line after the sealed one means the claims shown are not the sealed ones."""
+        """A draft is not sealed, so adding one leaves the seal current."""
         seal.seal(ready, "kinetics", "AAMAS 2027", author="J")
-        page = (self.build(ready, tmp_path) / "topic-kinetics.html").read_text()
-        assert "changed since" not in page
         claims.add(ready, "kinetics", "new draft", strength="may", supporting=["M-0002"], author="A")
+        line = self.sealed_line(ready, tmp_path)
+        assert "changed since" not in line and "stale" not in line
+
+    def test_a_revised_adopted_claim_says_the_claims_changed(
+            self, ready: journal.Notebook, tmp_path: Path) -> None:
+        """The adopted claims now differ from the sealed ones."""
+        seal.seal(ready, "kinetics", "AAMAS 2027", author="J")
+        claims.revise(ready, "kinetics", "C1", author="A", why="w", strength="indicates")
+        assert "changed since" in self.sealed_line(ready, tmp_path)
+
+    def test_a_new_entry_says_the_sealed_claims_may_be_stale(
+            self, ready: journal.Notebook, tmp_path: Path) -> None:
+        """A newer entry on the topic may change the sealed claims, though no line was written."""
+        seal.seal(ready, "kinetics", "AAMAS 2027", author="J")
+        ready.add({"title": "Third run", "results": "r"}, author="J", topics=["kinetics"])
+        assert "stale" in self.sealed_line(ready, tmp_path)
+
+    def test_doubt_wording_and_adopter_are_shown(self, ready: journal.Notebook,
+                                                 tmp_path: Path) -> None:
+        """Every sealed field is shown on the topic page and on the seal's page."""
+        made = seal.seal(ready, "kinetics", "AAMAS 2027", author="J")
+        out = self.build(ready, tmp_path)
+        for name in ("topic-kinetics.html", f"{made['id']}.html"):
+            page = (out / name).read_text()
+            row = page[page.index('id="claim-C1"'):page.index('id="claim-B1"')]
+            assert "Is it the heat?" in row and "falls above 40 C" in row and "Drafter" in row, name
+
+    def test_the_claims_come_before_the_entries(self, ready: journal.Notebook,
+                                                tmp_path: Path) -> None:
+        """What a topic adds up to comes first, then the entries under their own heading."""
         page = (self.build(ready, tmp_path) / "topic-kinetics.html").read_text()
-        assert "changed since" in page
+        assert page.index("<h2>Claims</h2>") < page.index("<h2>Entries</h2>") < page.index("Written (UTC)")
+
+    def test_forged_ids_never_become_links(self, ready: journal.Notebook, tmp_path: Path) -> None:
+        """On a record that fails verify, an ID that is not M-NNNN is shown as text, not linked."""
+        evil = "javascript:alert(1)//"
+        forge(ready, supersedes=evil, claims=[{"id": "C1", "for": [evil], "against": [evil],
+                                               "reviewed_by": None}])
+        with ready._locked():
+            ready._append_locked({"kind": "note", "title": "n", "data": [], "refs": [evil],
+                                  "topics": []}, "Forger", verified=True)
+        out = self.build(ready, tmp_path)
+        pages = "".join(f.read_text() for f in out.glob("*.html"))
+        assert 'href="javascript' not in pages and "javascript:alert(1)//" in pages
+
+    def test_an_entry_whose_id_is_a_path_gets_no_page(self, ready: journal.Notebook,
+                                                      tmp_path: Path) -> None:
+        """A hand-written ID such as ../x never names a file outside the viewer's folder."""
+        bad = {"number": 5, "id": "../escaped", "recorded_at": "2026-01-01T00:00:00+00:00",
+               "author": "X", "kind": "note", "title": "t", "data": [], "refs": [], "topics": [],
+               "prev_hash": ready.entries()[-1]["hash"]}
+        bad["hash"] = journal.entry_hash(bad)
+        with ready.entries_path.open("a") as sink:
+            sink.write(json.dumps(bad) + "\n")
+        self.build(ready, tmp_path)
+        assert not (tmp_path / "escaped.html").exists()
 
     def test_an_entry_page_lists_the_claims_that_cite_it(self, ready: journal.Notebook,
                                                          tmp_path: Path) -> None:
         """M-0001 counts against kinetics C1; M-0002 is for C1, C2 and the retired C3."""
         out = self.build(ready, tmp_path)
         first, second = (out / "M-0001.html").read_text(), (out / "M-0002.html").read_text()
-        assert "kinetics C1</a>, against" in first
-        assert "kinetics C1</a>, for" in second and "kinetics C3</a>, for (retired)" in second
+        assert "Evidence against kinetics" in first and "#claim-C1" in first
+        evidence_for = second[second.index("Evidence for kinetics"):]
+        evidence_for = evidence_for[:evidence_for.index("</div>")]
+        assert ">C1</a>, " in evidence_for and ">C3</a> (retired)" in evidence_for
 
     def test_a_synthesis_page_shows_its_claims_and_what_superseded_it(
             self, ready: journal.Notebook, tmp_path: Path) -> None:

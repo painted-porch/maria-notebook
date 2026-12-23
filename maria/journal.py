@@ -411,15 +411,7 @@ class Notebook:
         """
         topics: dict[str, list[str]] = {}
         for e in self.entries() if entries is None else entries:
-            topics[e["id"]] = list(e.get("topics") or [])
-            if e["kind"] == "label":
-                lab = e["labels"]
-                for target in lab["entries"]:
-                    held = topics.setdefault(target, [])
-                    if lab["remove"]:
-                        topics[target] = [t for t in held if t != lab["topic"]]
-                    elif lab["topic"] not in held:
-                        held.append(lab["topic"])
+            add_topics(topics, e)
         return topics
 
     def known_topics(self, entries: list[dict[str, Any]] | None = None) -> list[str]:
@@ -858,6 +850,28 @@ class Notebook:
                     for d in e["data"]]
             out += ["", f"<sub>hash {e['hash'][:16]}... follows {e['prev_hash'][:16]}...</sub>"]
         return "\n".join(out) + "\n"
+
+
+def add_topics(topics: dict[str, list[str]], entry: dict[str, Any]) -> None:
+    """
+    Record one more entry's topics, and apply it if it is a label, as :meth:`Notebook.topics_of` does.
+
+    Parameters
+    ----------
+    topics : dict[str, list[str]]
+        Entry ID to topics for the entries before ``entry``; updated in place.
+    entry : dict[str, Any]
+        The next entry in the order written.
+    """
+    topics[entry["id"]] = list(entry.get("topics") or [])
+    if entry["kind"] == "label":
+        lab = entry["labels"]
+        for target in lab["entries"]:
+            held = topics.setdefault(target, [])
+            if lab["remove"]:
+                topics[target] = [t for t in held if t != lab["topic"]]
+            elif lab["topic"] not in held:
+                held.append(lab["topic"])
 
 
 def _render_synthesis(entry: dict[str, Any]) -> list[str]:

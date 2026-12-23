@@ -84,6 +84,35 @@ def esc(value: Any) -> str:
     return html.escape(str(value), quote=True)
 
 
+#: An entry's ID as Maria writes it; only these are linked, so a forged ID is shown as text.
+ENTRY_ID = re.compile(r"M-\d{4,}")
+
+
+def entry_link(eid: Any, inner: str | None = None, attrs: str = "") -> str:
+    """
+    Link to an entry's page, or show the ID as plain text when it is not an entry ID.
+
+    Parameters
+    ----------
+    eid : Any
+        The ID, as the record holds it; a hand-written one may be anything.
+    inner : str | None
+        Safe HTML to show inside the link; the escaped ID when None.
+    attrs : str
+        Safe extra attributes for the link, such as a class.
+
+    Returns
+    -------
+    str
+        Safe HTML: a link only for an ID matching ``M-NNNN``, so nothing such as
+        ``javascript:`` can ever become a link.
+    """
+    shown = esc(eid) if inner is None else inner
+    if isinstance(eid, str) and ENTRY_ID.fullmatch(eid):
+        return f'<a{attrs} href="{eid}.html">{shown}</a>'
+    return shown
+
+
 def page(title: str, body: str) -> str:
     """Wrap a page's body in the document every page shares."""
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
@@ -236,8 +265,8 @@ def chain_body(entries: list[dict[str, Any]], anchors: list[dict[str, Any]], ban
     contents are not pushed below a wall of links.
     """
     links = '<div class="chain"><span>start</span>' + "".join(
-        f'<span>&rarr;</span><a href="{esc(e["id"])}.html" title="{esc(e["hash"])}">{esc(e["id"])}'
-        f' · {esc(e["hash"][:6])}</a>' for e in entries) + "</div>"
+        "<span>&rarr;</span>" + entry_link(e["id"], f'{esc(e["id"])} · {esc(e["hash"][:6])}',
+                                           f' title="{esc(e["hash"])}"') for e in entries) + "</div>"
     rows = "".join(f'<tr><td>{esc(m["at"][:19].replace("T", " "))} UTC</td><td>after {m["entries"]}'
                    f' entr{"y" if m["entries"] == 1 else "ies"}</td><td class="hash">{esc(m["head"])}</td></tr>'
                    for m in anchors)
@@ -296,7 +325,7 @@ def contents_table(entries: list[dict[str, Any]], topics: dict[str, list[str]],
                    shown: str | None = None) -> str:
     """The table of contents for the entries given, with each entry's topics other than ``shown``."""
     rows = "".join(
-        f'<tr><td class="id"><a href="{esc(e["id"])}.html">{esc(e["id"])}</a></td>'
+        f'<tr><td class="id">{entry_link(e["id"])}</td>'
         f'<td class="meta">{esc(e["recorded_at"][:16].replace("T", " "))}</td>'
         f'<td><span class="kind">{esc(e["kind"])}</span></td><td>{esc(e["title"])}'
         + (f' <span class="meta">({len(e.get("figures") or [])} figure'
@@ -310,7 +339,7 @@ def contents_table(entries: list[dict[str, Any]], topics: dict[str, list[str]],
 
 def entry_links(ids: Any) -> str:
     """Link each entry ID to its page, joined by commas."""
-    return ", ".join(f'<a href="{esc(i)}.html">{esc(i)}</a>' for i in (ids if isinstance(ids, list) else []))
+    return ", ".join(entry_link(i) for i in (ids if isinstance(ids, list) else []))
 
 
 def claim_row(claim: dict[str, Any], last: str, newer: list[str] | None = None) -> str:
@@ -340,6 +369,9 @@ def claim_row(claim: dict[str, Any], last: str, newer: list[str] | None = None) 
         if claim.get("against"):
             evidence += "<br>Against " + entry_links(claim.get("against"))
     text = esc(claim.get("text") or "")
+    for field, label in (("doubt", "Doubt it answers"), ("wording", "Wording")):
+        if claim.get(field):
+            text += f'<span class="meta">{label}: {esc(claim[field])}</span>'
     if newer:
         text += (f' <span class="stale">stale</span><span class="meta">newer on the topic:'
                  f" {entry_links(newer)}</span>")
@@ -349,18 +381,21 @@ def claim_row(claim: dict[str, Any], last: str, newer: list[str] | None = None) 
 
 
 def reviewed_cell(claim: dict[str, Any]) -> str:
-    """Say who reviewed an adopted claim, with their note, or that it waits for review."""
+    """Say who reviewed an adopted claim, with their note, or that it waits for review; and who adopted it."""
+    adopted = (f'<span class="meta">adopted by {esc(claim["adopted_by"])}</span>'
+               if claim.get("adopted_by") else "")
     if not claim.get("reviewed_by"):
-        return "waiting for review"
+        return "waiting for review" + adopted
     note = claim.get("review_note")
-    return esc(claim["reviewed_by"]) + (f'<span class="meta">{esc(note)}</span>' if note else "")
+    return (esc(claim["reviewed_by"]) + (f'<span class="meta">{esc(note)}</span>' if note else "")
+            + adopted)
 
 
 def claims_table(rows: list[str], last: str) -> str:
     """Wrap claim rows in a table whose last column is headed ``last``."""
-    widths = "".join(f'<col style="width:{w}%">' for w in (8, 13, 32, 8, 23, 16))
+    widths = "".join(f'<col style="width:{w}%">' for w in (6, 11, 32, 9, 18, 24))
     return (f'<div class="tw"><table class="claims"><colgroup>{widths}</colgroup><thead><tr>'
-            "<th>Claim</th><th>Strength</th><th>Text</th>"
+            "<th>ID</th><th>Strength</th><th>Claim</th>"
             f"<th>Role</th><th>Evidence</th><th>{esc(last)}</th></tr></thead><tbody>"
             + "".join(rows) + "</tbody></table></div>")
 
@@ -410,7 +445,7 @@ def claims_section(read: TopicClaims | None, seals: list[dict[str, Any]]) -> str
     if read is None:
         return ('<h2>Claims</h2><div class="bad">The claims log of this topic does not verify, so'
                 " its claims are not shown; the box above names the problem.</div>")
-    state, newer, length = read
+    state, newer, _ = read
     if not state and not seals:
         return ""
     out = ["<h2>Claims</h2>"]
@@ -418,11 +453,14 @@ def claims_section(read: TopicClaims | None, seals: list[dict[str, Any]]) -> str
         newest = seals[-1]
         held = newest.get("seals")
         sealed: dict[str, Any] = held if isinstance(held, dict) else {}
-        changed = (" The claims have changed since." if isinstance(sealed.get("log_seq"), int)
-                   and length > sealed["log_seq"] else "")
+        if sealed.get("claims") != seal.snapshot(state):
+            note = " The adopted claims have changed since."
+        elif any(c["status"] == "adopted" and cid in newer for cid, c in state.items()):
+            note = " Newer entries may change the sealed claims; they are marked stale below."
+        else:
+            note = ""
         out.append(f'<p class="meta">Sealed: {esc(newest["recorded_at"][:10])}, for'
-                   f' {esc(sealed.get("occasion") or "")} (<a href="{esc(newest["id"])}.html">'
-                   f'{esc(newest["id"])}</a>).{changed}</p>')
+                   f' {esc(sealed.get("occasion") or "")} ({entry_link(newest["id"])}).{note}</p>')
     adopted = [claim_row(c, reviewed_cell(c), newer.get(cid)) for cid, c in state.items()
                if c["status"] == "adopted"]
     drafts = [claim_row(c, "draft", newer.get(cid)) for cid, c in state.items()
@@ -450,11 +488,10 @@ def synthesis_html(entry: dict[str, Any], superseded_by: str | None) -> str:
              f" line {esc(sealed.get('log_seq'))} of <code>claims/{esc(topic)}.jsonl</code>,"
              f" sealed for {esc(sealed.get('occasion') or '')}.</p></div>"]
     if sealed.get("supersedes"):
-        parts.append(f'<div class="meta">Supersedes <a href="{esc(sealed["supersedes"])}.html">'
-                     f'{esc(sealed["supersedes"])}</a></div>')
+        parts.append(f'<div class="meta">Supersedes {entry_link(sealed["supersedes"])}</div>')
     if superseded_by:
-        parts.append(f'<div class="meta">Superseded by <a href="{esc(superseded_by)}.html">'
-                     f"{esc(superseded_by)}</a>: the claims were sealed again.</div>")
+        parts.append(f'<div class="meta">Superseded by {entry_link(superseded_by)}: the claims were'
+                     " sealed again.</div>")
     rows = [claim_row(c, reviewed_cell(c)) for c in sealed["claims"] if isinstance(c, dict)]
     parts.append("<h2>Sealed claims</h2>" + claims_table(rows, "Reviewed by"))
     return "".join(parts)
@@ -465,11 +502,23 @@ Citation = tuple[str, str, str, str]
 
 
 def cited_html(citations: list[Citation]) -> str:
-    """Say which claims cite an entry, each linked to its row on the topic's page."""
-    return ('<div class="meta">Cited by ' + "; ".join(
-        f'<a href="topic-{esc(t)}.html#claim-{esc(cid)}">{esc(t)} {esc(cid)}</a>, {side}'
-        + (" (retired)" if status == "retired" else "")
-        for t, cid, side, status in citations) + "</div>")
+    """
+    Say which claims an entry is evidence for, and against, each linked to its row on its topic's page.
+
+    Reads "Evidence for kinetics C1, C3 (retired)", one line for and one against.
+    """
+    lines = []
+    for side in ("for", "against"):
+        by_topic: dict[str, list[str]] = {}
+        for t, cid, s, status in citations:
+            if s == side:
+                by_topic.setdefault(t, []).append(
+                    f'<a href="topic-{esc(t)}.html#claim-{esc(cid)}">{esc(cid)}</a>'
+                    + (" (retired)" if status == "retired" else ""))
+        if by_topic:
+            lines.append(f'<div class="meta">Evidence {side} ' + "; ".join(
+                f"{esc(t)} {', '.join(ids)}" for t, ids in by_topic.items()) + "</div>")
+    return "".join(lines)
 
 
 def entry_page(book: Notebook, entry: dict[str, Any], entries: list[dict[str, Any]],
@@ -497,9 +546,9 @@ def entry_page(book: Notebook, entry: dict[str, Any], entries: list[dict[str, An
         line = [e["id"] for e in entries if topic in topics[e["id"]]]
         at = line.index(entry["id"])
         name = esc(topic_title(topic))
-        back = (f'<a href="{esc(line[at - 1])}.html">&larr; <span class="long">Previous in {name}: </span>{esc(line[at - 1])}</a>'
+        back = (entry_link(line[at - 1], f'&larr; <span class="long">Previous in {name}: </span>{esc(line[at - 1])}')
                 if at > 0 else "<span></span>")
-        on = (f'<a href="{esc(line[at + 1])}.html"><span class="long">Next in {name}: </span>{esc(line[at + 1])} &rarr;</a>'
+        on = (entry_link(line[at + 1], f'<span class="long">Next in {name}: </span>{esc(line[at + 1])} &rarr;')
               if at + 1 < len(line) else "<span></span>")
         steps.append(f'<div class="tnav">{back}{topic_link(topic)}{on}</div>')
     parts[1:1] = steps
@@ -507,21 +556,21 @@ def entry_page(book: Notebook, entry: dict[str, Any], entries: list[dict[str, An
         lab = entry["labels"]
         parts.append(f'<div class="section"><p>Topic {topic_link(lab["topic"])}'
                      f' {"taken off" if lab["remove"] else "given to"}: ' + ", ".join(
-                         f'<a href="{esc(i)}.html">{esc(i)}</a>' for i in lab["entries"]) + ".</p></div>")
+                         entry_link(i) for i in lab["entries"]) + ".</p></div>")
     if entry.get("refs") and entry["kind"] != "correction":
         parts.append('<div class="meta">Builds on ' + ", ".join(
-            f'<a href="{esc(r)}.html">{esc(r)}</a>' for r in entry["refs"]) + "</div>")
+            entry_link(r) for r in entry["refs"]) + "</div>")
     later = [e["id"] for e in entries if entry["id"] in (e.get("refs") or []) and e["kind"] != "correction"]
     if later:
         parts.append('<div class="meta">Built on by ' + ", ".join(
-            f'<a href="{esc(r)}.html">{esc(r)}</a>' for r in later) + "</div>")
+            entry_link(r) for r in later) + "</div>")
     if (cited or {}).get(entry["id"]):
         parts.append(cited_html((cited or {})[entry["id"]]))
     if entry["kind"] == "synthesis":
         parts.append(synthesis_html(entry, (superseded or {}).get(entry["id"])))
     if entry["kind"] == "correction":
         c = entry["corrects"]
-        parts.append(f'<div class="section"><p>In <a href="{esc(c["id"])}.html">{esc(c["id"])}</a>,'
+        parts.append(f'<div class="section"><p>In {entry_link(c["id"])},'
                      f' {esc(book.sections.get(c["field"], c["field"]).lower())}: <del>{esc(c["was"])}</del>'
                      f' <ins>{esc(c["now"])}</ins>. Reason: {esc(c["why"])}</p></div>')
     for key, heading in book.sections.items():
@@ -534,7 +583,7 @@ def entry_page(book: Notebook, entry: dict[str, Any], entries: list[dict[str, An
             if c["field"] == key and c["was"] in text:
                 mark = chr(0xE100 + len(marks))  # one private-use character: no digit or letter to match
                 marks[mark] = (f'<del>{esc(c["was"])}</del> <ins>{esc(c["now"])}</ins>'
-                               f' <a class="meta" href="{esc(fix["id"])}.html">corrected in {esc(fix["id"])}</a>')
+                               " " + entry_link(fix["id"], f'corrected in {esc(fix["id"])}', ' class="meta"'))
                 text = text.replace(c["was"], mark)
         parts.append(f'<div class="section"><h2>{esc(heading)}</h2>{section_html(text, marks)}</div>')
     if entry.get("figures"):
@@ -619,11 +668,13 @@ def build(book: Notebook, out: Path, require_data: bool = True) -> Path:
     for topic in known:
         mine = [e for e in entries if topic in topics[e["id"]]]
         body = (head + f"<h2>{esc(topic_title(topic))}</h2>{topics_bar(topics, known, len(entries), topic)}"
-                f"<p>{len(mine)} entr{'y' if len(mine) == 1 else 'ies'} on this topic, in the order written."
-                " A gap in the numbers is an entry about other work.</p>" + contents_table(mine, topics, topic)
-                + sections[topic])
+                + sections[topic] + ("<h2>Entries</h2>" if sections[topic] else "")
+                + f"<p>{len(mine)} entr{'y' if len(mine) == 1 else 'ies'} on this topic, in the order written."
+                " A gap in the numbers is an entry about other work.</p>" + contents_table(mine, topics, topic))
         (out / f"topic-{topic}.html").write_text(page(f"{topic_title(topic)}: {h['project']}", body))
     for e in entries:
+        if not ENTRY_ID.fullmatch(str(e["id"])):
+            continue  # a hand-written ID the integrity box reports; never a path outside out/
         (out / f"{e['id']}.html").write_text(entry_page(book, e, entries, fixes, banner, topics,
                                                         cited, superseded))
     return out

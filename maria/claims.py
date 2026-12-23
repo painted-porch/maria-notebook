@@ -102,6 +102,9 @@ def read_log(path: Path, topic: str, known: set[str] | None = None) -> tuple[lis
         if not isinstance(event.get("entries"), int) or isinstance(event.get("entries"), bool) \
                 or event["entries"] < 0:
             problems.append(f"{name}: line {n} has no valid entry count")
+        if not isinstance(event.get("at"), str) or not isinstance(event.get("author"), str) \
+                or not isinstance(event.get("note", ""), str):
+            problems.append(f"{name}: line {n} has a time, author or note that is not text")
         if known is not None:
             raw = event.get("changes")
             changes: dict[str, Any] = raw if isinstance(raw, dict) else {}
@@ -270,11 +273,16 @@ def _check_topic(book: Notebook, topic: str) -> None:
 
 
 def _check_evidence(book: Notebook, topic: str, ids: list[str], label: str) -> None:
-    """Refuse an entry that does not exist or is not on the topic (checked when written)."""
-    topics = book.topics_of()
+    """Refuse an entry that does not exist, is not on the topic, or is a synthesis (checked when written)."""
+    entries = book.entries()
+    topics = book.topics_of(entries)
+    kinds = {e["id"]: e["kind"] for e in entries}
     for eid in ids:
         if eid not in topics:
             raise JournalError(f"{label} names {eid}, which is not an entry in this notebook")
+        if kinds.get(eid) == "synthesis":
+            raise JournalError(f"{label} names {eid}, a synthesis of the claims themselves, which"
+                               " is not evidence for them; cite the entries it rests on")
         if topic not in topics[eid]:
             raise JournalError(f"{label} names {eid}, which is not on the topic {topic!r}; give it"
                                f" the topic first with `maria label {topic} {eid}`")
@@ -562,7 +570,8 @@ def stale(book: Notebook, topic: str) -> dict[str, list[str]]:
 
     An entry is newer than a claim when it was written after the claim was last added,
     revised or reviewed, and it is on the topic, labels an entry onto or off the topic, or
-    corrects an entry the claim cites.
+    corrects an entry the claim cites. A synthesis entry (``maria seal``) is never newer: it
+    records the claims, it is not evidence about them.
     """
     return _stale(book, topic, current(book, topic), book.entries())
 
@@ -576,16 +585,37 @@ def _stale(book: Notebook, topic: str, state: dict[str, dict[str, Any]],
         if claim["status"] == "retired":
             continue
         cited = set(claim["for"]) | set(claim["against"])
-        newer = []
-        for entry in entries[claim["seen"]:]:
-            corrects = (entry.get("corrects") or {}).get("id")
-            labels = entry.get("labels") or {}
-            if (topic in topics[entry["id"]] or corrects in cited
-                    or (entry["kind"] == "label" and labels.get("topic") == topic)):
-                newer.append(entry["id"])
+        newer = [e["id"] for e in entries[claim["seen"]:] if touches(e, topic, cited, topics)]
         if newer:
             found[cid] = newer
     return found
+
+
+def touches(entry: dict[str, Any], topic: str, cited: set[str],
+            topics: dict[str, list[str]]) -> bool:
+    """
+    True when a newer entry may change a claim on ``topic`` that cites ``cited``.
+
+    It is on the topic, labels an entry onto or off the topic, or corrects a cited entry;
+    a synthesis entry never is, since it records the claims rather than adding evidence.
+
+    Parameters
+    ----------
+    entry : dict[str, Any]
+        An entry written after the claim was last added, revised or reviewed.
+    topic : str
+        The claim's topic.
+    cited : set[str]
+        The entries the claim cites, for and against.
+    topics : dict[str, list[str]]
+        Entry ID to topics, as :meth:`maria.journal.Notebook.topics_of` gives them.
+    """
+    if entry["kind"] == "synthesis":
+        return False
+    corrects = (entry.get("corrects") or {}).get("id")
+    labels = entry.get("labels") or {}
+    return (topic in topics[entry["id"]] or corrects in cited
+            or (entry["kind"] == "label" and labels.get("topic") == topic))
 
 
 def verify(book: Notebook) -> list[str]:

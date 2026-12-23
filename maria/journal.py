@@ -60,7 +60,8 @@ SECTIONS: dict[str, str] = {
 }
 #: Field names an entry already uses, which a notebook's own sections may not take.
 RESERVED = ("number", "id", "recorded_at", "author", "kind", "title", "data", "figures", "refs",
-            "topics", "code", "no_code", "work_date", "prev_hash", "hash", "corrects", "labels")
+            "topics", "code", "no_code", "work_date", "prev_hash", "hash", "corrects", "labels",
+            "seals")
 
 
 def section_keys(headings: list[str]) -> dict[str, str]:
@@ -94,8 +95,8 @@ def section_keys(headings: list[str]) -> dict[str, str]:
     return keys
 
 
-#: The kinds of entry. ``correction`` and ``label`` are written by their own commands.
-KINDS = ("experiment", "observation", "plan", "note", "correction", "label")
+#: The kinds of entry. ``correction``, ``label`` and ``synthesis`` are written by their own commands.
+KINDS = ("experiment", "observation", "plan", "note", "correction", "label", "synthesis")
 #: Kinds written with ``add``.
 ADD_KINDS = ("experiment", "observation", "plan", "note")
 #: The start of a fenced code block, as Markdown (CommonMark) defines it: at most three spaces,
@@ -390,8 +391,9 @@ class Notebook:
                 problems.append(f"anchor of {anchor['at']} no longer matches entry"
                                 f" {anchor['entries']} (the chain was rewritten)")
         from maria.claims import verify as verify_claims  # maria.claims imports this module
+        from maria.seal import verify as verify_seals  # so does maria.seal
 
-        return problems + verify_claims(self)
+        return problems + verify_claims(self) + verify_seals(self, entries)
 
     def topics_of(self, entries: list[dict[str, Any]] | None = None) -> dict[str, list[str]]:
         """
@@ -409,15 +411,7 @@ class Notebook:
         """
         topics: dict[str, list[str]] = {}
         for e in self.entries() if entries is None else entries:
-            topics[e["id"]] = list(e.get("topics") or [])
-            if e["kind"] == "label":
-                lab = e["labels"]
-                for target in lab["entries"]:
-                    held = topics.setdefault(target, [])
-                    if lab["remove"]:
-                        topics[target] = [t for t in held if t != lab["topic"]]
-                    elif lab["topic"] not in held:
-                        held.append(lab["topic"])
+            add_topics(topics, e)
         return topics
 
     def known_topics(self, entries: list[dict[str, Any]] | None = None) -> list[str]:
@@ -479,8 +473,22 @@ class Notebook:
         with self._locked():
             return self._append_locked(fields, author)
 
-    def _append_locked(self, fields: dict[str, Any], author: str) -> dict[str, Any]:
-        problems = self.verify()
+    def _append_locked(self, fields: dict[str, Any], author: str,
+                       verified: bool = False) -> dict[str, Any]:
+        """
+        Write one entry at the end of the chain; the caller holds the write lock.
+
+        Parameters
+        ----------
+        fields : dict[str, Any]
+            Everything the entry says except its number, ID, time, author and hashes.
+        author : str
+            Who writes it.
+        verified : bool
+            True when the caller has verified the record under the same lock, so it is not
+            verified twice.
+        """
+        problems = [] if verified else self.verify()
         if problems:
             raise JournalError("the record does not verify, so nothing is added: "
                                + "; ".join(problems))
@@ -639,8 +647,8 @@ class Notebook:
         Raises
         ------
         JournalError
-            When an entry does not exist, the topic is unknown (or already
-            started, with ``new``), or a removal names an entry without it.
+            When an entry does not exist or is a synthesis, the topic is unknown
+            (or already started, with ``new``), or a removal names an entry without it.
         """
         with self._locked():
             entries = self.entries()
@@ -650,6 +658,13 @@ class Notebook:
             missing = [i for i in ids if i not in known]
             if missing:
                 raise JournalError(f"no such entries: {missing}")
+            sealed = [e["id"] for e in entries if e["id"] in ids and e["kind"] == "synthesis"]
+            if sealed:
+                raise JournalError(f"{', '.join(sealed)} {'is a synthesis' if len(sealed) == 1 else 'are syntheses'},"
+                                   " and a seal belongs to exactly the topic it sealed: the chain"
+                                   " of seals that supersede each other depends on it, so its"
+                                   " topics are never added or taken off. Label the other entries"
+                                   " without it")
             self._check_topics(entries, [] if new else [topic], [topic] if new else [],
                                start_hint="--new")
             held = self.topics_of(entries)
@@ -717,6 +732,10 @@ class Notebook:
             found = next((e for e in entries if e["id"] == target), None)
             if found is None:
                 raise JournalError(f"no entry {target}")
+            if found["kind"] == "synthesis":
+                raise JournalError(f"{target} is a synthesis, a seal of the claims as they stood,"
+                                   " and is never corrected; revise or review the claims and seal"
+                                   " again (maria seal), and the new synthesis supersedes it")
             text = str(found.get(field) or "")
             times = text.count(was)
             if times == 0:
@@ -799,6 +818,8 @@ class Notebook:
                 lab = e["labels"]
                 out += ["", f"Topic {lab['topic']} {'taken off' if lab['remove'] else 'given to'}:"
                         f" {', '.join(lab['entries'])}."]
+            if e["kind"] == "synthesis":
+                out += _render_synthesis(e)
             if e["kind"] == "correction":
                 c = e["corrects"]
                 out += ["", f"In {c['id']}, {self.sections.get(c['field'], c['field']).lower()}:"
@@ -829,6 +850,56 @@ class Notebook:
                     for d in e["data"]]
             out += ["", f"<sub>hash {e['hash'][:16]}... follows {e['prev_hash'][:16]}...</sub>"]
         return "\n".join(out) + "\n"
+
+
+def add_topics(topics: dict[str, list[str]], entry: dict[str, Any]) -> None:
+    """
+    Record one more entry's topics, and apply it if it is a label, as :meth:`Notebook.topics_of` does.
+
+    Parameters
+    ----------
+    topics : dict[str, list[str]]
+        Entry ID to topics for the entries before ``entry``; updated in place.
+    entry : dict[str, Any]
+        The next entry in the order written.
+    """
+    topics[entry["id"]] = list(entry.get("topics") or [])
+    if entry["kind"] == "label":
+        lab = entry["labels"]
+        for target in lab["entries"]:
+            held = topics.setdefault(target, [])
+            if lab["remove"]:
+                topics[target] = [t for t in held if t != lab["topic"]]
+            elif lab["topic"] not in held:
+                held.append(lab["topic"])
+
+
+def _ids(value: Any) -> str:
+    """Show a sealed list of entry IDs, or whatever a malformed record holds instead."""
+    return ", ".join(str(v) for v in value) if isinstance(value, list) else str(value)
+
+
+def _render_synthesis(entry: dict[str, Any]) -> list[str]:
+    """Return the Markdown lines that show what a synthesis entry sealed."""
+    sealed = entry.get("seals")
+    if not isinstance(sealed, dict) or not isinstance(sealed.get("claims"), list):
+        return ["", "This synthesis has no readable seal; run maria verify."]
+    out = ["", f"Seals the adopted claims on {sealed.get('topic')} as they stood at line"
+               f" {sealed.get('log_seq')} of claims/{sealed.get('topic')}.jsonl, for"
+               f" {sealed.get('occasion')}."
+               + (f" Supersedes {sealed['supersedes']}." if sealed.get("supersedes") else ""), ""]
+    for c in sealed["claims"]:
+        if not isinstance(c, dict):
+            continue
+        if c.get("kind") == "background":
+            level, evidence = "background", f"source: {c.get('source')}"
+        else:
+            level = str(c.get("strength"))
+            evidence = "for " + _ids(c.get("for")) + (
+                "; against " + _ids(c["against"]) if c.get("against") else "")
+        out.append(f"- {c.get('id')} ({level}): {c.get('text')} ({evidence}; reviewed by"
+                   f" {c.get('reviewed_by')})")
+    return out
 
 
 def find_notebook(start: Path) -> Notebook:

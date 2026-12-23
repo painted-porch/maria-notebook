@@ -62,6 +62,7 @@ Section fields are present only when written.
 `no_code` (a reason) appears instead of a `code` record when data was not made by code, and `work_date` when the work was done earlier.
 A correction entry has `kind: "correction"` and `corrects: {"id", "field", "was", "now", "why"}`.
 A label entry has `kind: "label"` and `labels: {"topic", "entries", "remove"}`.
+A synthesis entry (written by `maria seal`) has `kind: "synthesis"` and `seals: {"topic", "occasion", "log_seq", "log_hash", "claims", "supersedes"}`, where `claims` lists each sealed claim with its `id`, `kind`, `text`, `strength`, `for`, `against`, `source`, `role`, `doubt`, `wording`, `adopted_by`, `reviewed_by` and `review_note`.
 Older entries may lack fields added later (`topics`, `code`); readers should treat a missing list as empty.
 
 ## The hash

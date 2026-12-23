@@ -92,6 +92,14 @@ If someone else changes a claim, or adds an entry on the topic, while you are an
 Lists a topic's claims as they stand.
 `--all` includes retired claims, `--stale` shows only claims that newer entries may change, and `--json` prints them for other tools.
 
+### `maria seal TOPIC --for OCCASION [--author NAME]`
+
+Seals a topic's adopted claims, as they stand, into a new `synthesis` entry, before the topic is presented or published.
+`--for` names the occasion, such as `"Lab meeting, 12 January"`.
+It refuses when the record does not verify, the topic does not exist or has no adopted claims, or an adopted claim waits for review or has newer entries beside it; it names each such claim.
+The new seal names the topic's previous one, which it supersedes.
+See [Sealing](claims.md#sealing).
+
 ## Reading
 
 ### `maria verify [--without-data] [--bucket]`

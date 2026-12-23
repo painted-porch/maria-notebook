@@ -27,11 +27,14 @@ The hash is computed over the entry's JSON with its keys sorted and no extra spa
 5. **Data files.** Every raw data file is still where it was recorded, with the same hash.
    On a copy of the notebook that does not have the data, `--without-data` passes over missing files (a file that is present and changed still fails).
 6. **Anchors.** Every anchor still matches the entry it names (see below).
-7. **Claims logs.** Every line of every topic's claims log is numbered, chained, names its topic and matches its hash; every entry it cites exists; replayed in order, every line is allowed by the rules; and nothing but logs sits in `claims/`.
+7. **Claims logs.** Every line of every topic's claims log is numbered, chained, names its topic and matches its hash, and its time, author and any note are text; every entry it cites exists; replayed in order, every line is allowed by the rules; and nothing but logs sits in `claims/`.
+8. **Seals.** Every synthesis entry follows the rules `maria seal` follows: it holds exactly the fields a seal writes, with the title its topic and occasion give; the sealed claims-log line is still there with the same hash, and it was the last line when the seal was written; replaying the log up to it gives exactly the sealed claims; every sealed claim had been reviewed and none was stale when sealed; and the seal names the topic's previous seal.
+   No label or correction entry names a seal.
+   A seal over a claims log that does not verify is reported as one that cannot be checked.
 
 With `--bucket`, it also reads back every copy of the data in the notebook's [storage](storage.md) and checks it.
 
-Nothing can be added to a notebook that does not verify: `maria add`, `correct`, `label` and `anchor` refuse.
+Nothing can be added to a notebook that does not verify: `maria add`, `correct`, `label`, `seal` and `anchor` refuse.
 
 ## Anchors: protection against a rewrite
 

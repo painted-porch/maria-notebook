@@ -59,7 +59,7 @@ They are fixed for the life of the notebook, so that every entry in it can be re
 | `observation` | Something seen or something that went wrong. |
 | `note` | A decision, an approval, a change of plan. |
 
-Two more kinds are written by their own commands: `correction` (by `maria correct`) and `label` (by `maria label`).
+Three more kinds are written by their own commands: `correction` (by `maria correct`), `label` (by `maria label`) and `synthesis` (by `maria seal`; see [Sealing](claims.md#sealing)).
 
 ## References and dates
 

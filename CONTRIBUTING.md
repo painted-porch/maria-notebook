@@ -39,6 +39,7 @@ ruff check maria tests
 | Module | What it does |
 | --- | --- |
 | `maria/journal.py` | The notebook itself: entries, the hash chain, sections, topics, corrections, anchors, verification, the writers' lock and `render`. Everything that touches `entries.jsonl` lives here. |
+| `maria/seal.py` | Sealing a topic's adopted claims into a synthesis entry, and checking every seal against its claims log. |
 | `maria/code.py` | Recording code by repository, commit and path; checking a commit is on its remote; links to the code on known git hosts. |
 | `maria/publish.py` | Committing the record and pushing it, with the checks that nothing published was changed. |
 | `maria/store.py` | Copying data to storage (folder, S3, Cloudflare R2) and checking the copies; the S3 request signer. |

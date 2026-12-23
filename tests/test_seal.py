@@ -662,6 +662,32 @@ class TestViewer:
             row = page[page.index('id="claim-C1"'):page.index('id="claim-B1"')]
             assert "Is it the heat?" in row and "falls above 40 C" in row and "Drafter" in row, name
 
+    def test_narrow_screens_stack_each_claim(self, ready: journal.Notebook, tmp_path: Path) -> None:
+        """Below 860 px a claim is a labelled block, wording before doubt, not a clipped table row."""
+        made = seal.seal(ready, "kinetics", "AAMAS 2027", author="J")
+        out = self.build(ready, tmp_path)
+        for name in ("topic-kinetics.html", f"{made['id']}.html"):
+            page = (out / name).read_text()
+            row = page[page.index('id="claim-C1"'):page.index('id="claim-B1"')]
+            assert '<td class="lvl">' in row and 'data-label="Role"' in row, name
+            assert 'data-label="Reviewed by"' in row, name
+            assert row.index("Wording:") < row.index("Doubt it answers:"), name
+            narrow = page[page.index("@media (max-width:860px)"):]
+            narrow = narrow[:narrow.index("}}")]
+            assert "table.claims" in narrow and "display:block" in narrow, name
+            assert "min-width:820px" not in page, name
+
+    def test_narrow_screens_fold_the_entries_table(self, ready: journal.Notebook,
+                                                   tmp_path: Path) -> None:
+        """The date stays on one line and the other topics fold under the title on a phone."""
+        page = (self.build(ready, tmp_path) / "index.html").read_text()
+        row = page[page.index('<td class="id"><a href="M-0001.html">'):]
+        row = row[:row.index("</tr>")]
+        assert '<td class="meta when">' in row and '<td class="title">' in row and '<td class="also">' in row
+        narrow = page[page.index("@media (max-width:640px)"):]
+        assert "td.when{white-space:nowrap" in page and "table.contents" in narrow
+        assert "table.contents th{white-space:nowrap" in page
+
     def test_the_claims_come_before_the_entries(self, ready: journal.Notebook,
                                                 tmp_path: Path) -> None:
         """What a topic adds up to comes first, then the entries under their own heading."""

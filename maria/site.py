@@ -69,8 +69,20 @@ pre{font:12.5px/1.5 var(--mono);background:var(--panel);border:1px solid var(--l
 td .topic{font-size:11px;padding:1px 7px;margin:0 4px 2px 0;display:inline-block;}
 .stale{font:11px var(--mono);text-transform:uppercase;letter-spacing:.1em;color:var(--red);border:1px solid var(--red);border-radius:3px;padding:1px 6px;}
 h3{font-size:16px;margin:22px 0 6px;} details>summary{cursor:pointer;font:13px var(--mono);color:var(--mute);margin:18px 0 8px;}
-td .meta{display:block;margin-top:3px;} table.claims{table-layout:fixed;min-width:820px;} .claims td{overflow-wrap:break-word;} .claims td a{white-space:nowrap;}
+td .meta{display:block;margin-top:3px;} td.when{white-space:nowrap;} table.contents th{white-space:nowrap;} table.claims{table-layout:fixed;} .claims td{overflow-wrap:break-word;} .claims td a{white-space:nowrap;}
 .tnav{display:flex;justify-content:space-between;gap:10px;font:12.5px var(--mono);margin:4px 0;}
+@media (max-width:640px){
+  table.contents thead{display:none;}
+  table.contents,table.contents tbody{display:block;}
+  table.contents tr{display:grid;grid-template-columns:auto auto 1fr;column-gap:12px;align-items:baseline;padding:9px 0;border-bottom:1px solid var(--line);}
+  table.contents td{display:block;border:0;padding:0;} table.contents td.k{justify-self:end;}
+  table.contents td.title,table.contents td.also{grid-column:1/-1;padding-top:4px;} table.contents td.also:empty{display:none;}}
+@media (max-width:860px){
+  table.claims thead,table.claims colgroup{display:none;}
+  table.claims,.claims tbody,.claims tr,.claims td{display:block;width:auto;}
+  .claims tr{padding:10px 0;border-bottom:1px solid var(--line);} .claims td{border:0;padding:3px 0;}
+  .claims td.id,.claims td.lvl{display:inline-block;padding-right:10px;font-weight:600;} .claims td:empty{display:none;}
+  .claims td[data-label]::before{content:attr(data-label) ": ";font:11px var(--mono);text-transform:uppercase;letter-spacing:.1em;color:var(--mute);}}
 @media (max-width:560px){figure iframe{aspect-ratio:4/3;} h1{font-size:25px;}
   .tnav .long{display:none;} .tnav{align-items:center;}}
 """
@@ -326,14 +338,15 @@ def contents_table(entries: list[dict[str, Any]], topics: dict[str, list[str]],
     """The table of contents for the entries given, with each entry's topics other than ``shown``."""
     rows = "".join(
         f'<tr><td class="id">{entry_link(e["id"])}</td>'
-        f'<td class="meta">{esc(e["recorded_at"][:16].replace("T", " "))}</td>'
-        f'<td><span class="kind">{esc(e["kind"])}</span></td><td>{esc(e["title"])}'
+        f'<td class="meta when">{esc(e["recorded_at"][:16].replace("T", " "))}</td>'
+        f'<td class="k"><span class="kind">{esc(e["kind"])}</span></td><td class="title">{esc(e["title"])}'
         + (f' <span class="meta">({len(e.get("figures") or [])} figure'
            f'{"" if len(e.get("figures") or []) == 1 else "s"})</span>' if e.get("figures") else "")
-        + "</td><td>" + "".join(topic_link(t) for t in topics[e["id"]] if t != shown) + "</td></tr>"
+        + '</td><td class="also">' + "".join(topic_link(t) for t in topics[e["id"]] if t != shown)
+        + "</td></tr>"
         for e in entries)
     heading = "Topic" if shown is None else "Also in"
-    return ('<div class="tw"><table><thead><tr><th>Entry</th><th>Written (UTC)</th>'
+    return ('<div class="tw"><table class="contents"><thead><tr><th>Entry</th><th>Written (UTC)</th>'
             f"<th>Kind</th><th>Title</th><th>{heading}</th></tr></thead><tbody>{rows}</tbody></table></div>")
 
 
@@ -342,7 +355,8 @@ def entry_links(ids: Any) -> str:
     return ", ".join(entry_link(i) for i in (ids if isinstance(ids, list) else []))
 
 
-def claim_row(claim: dict[str, Any], last: str, newer: list[str] | None = None) -> str:
+def claim_row(claim: dict[str, Any], last: str, newer: list[str] | None = None,
+              label: str = "") -> str:
     """
     Return one claim as a table row: ID, strength, text, role, evidence, and ``last``.
 
@@ -354,6 +368,8 @@ def claim_row(claim: dict[str, Any], last: str, newer: list[str] | None = None) 
         The last cell, already safe HTML: who reviewed it, or why it was retired.
     newer : list[str] | None
         The newer entries that may change it; when given, the claim is marked stale.
+    label : str
+        What the last cell holds, shown before it when a narrow screen stacks the row.
 
     Returns
     -------
@@ -369,15 +385,17 @@ def claim_row(claim: dict[str, Any], last: str, newer: list[str] | None = None) 
         if claim.get("against"):
             evidence += "<br>Against " + entry_links(claim.get("against"))
     text = esc(claim.get("text") or "")
-    for field, label in (("doubt", "Doubt it answers"), ("wording", "Wording")):
+    for field, name in (("wording", "Wording"), ("doubt", "Doubt it answers")):
         if claim.get(field):
-            text += f'<span class="meta">{label}: {esc(claim[field])}</span>'
+            text += f'<span class="meta">{name}: {esc(claim[field])}</span>'
     if newer:
         text += (f' <span class="stale">stale</span><span class="meta">newer on the topic:'
                  f" {entry_links(newer)}</span>")
+    labelled = f' data-label="{esc(label)}"' if label else ""
     return (f'<tr id="claim-{esc(claim.get("id"))}"><td class="id">{esc(claim.get("id"))}</td>'
-            f"<td>{esc(level)}</td><td>{text}</td><td>{esc(claim.get('role') or '')}</td>"
-            f"<td>{evidence}</td><td>{last}</td></tr>")
+            f'<td class="lvl">{esc(level)}</td><td>{text}</td>'
+            f'<td data-label="Role">{esc(claim.get("role") or "")}</td>'
+            f"<td>{evidence}</td><td{labelled}>{last}</td></tr>")
 
 
 def reviewed_cell(claim: dict[str, Any]) -> str:
@@ -461,9 +479,9 @@ def claims_section(read: TopicClaims | None, seals: list[dict[str, Any]]) -> str
             note = ""
         out.append(f'<p class="meta">Sealed: {esc(newest["recorded_at"][:10])}, for'
                    f' {esc(sealed.get("occasion") or "")} ({entry_link(newest["id"])}).{note}</p>')
-    adopted = [claim_row(c, reviewed_cell(c), newer.get(cid)) for cid, c in state.items()
+    adopted = [claim_row(c, reviewed_cell(c), newer.get(cid), "Reviewed by") for cid, c in state.items()
                if c["status"] == "adopted"]
-    drafts = [claim_row(c, "draft", newer.get(cid)) for cid, c in state.items()
+    drafts = [claim_row(c, "draft", newer.get(cid), "Status") for cid, c in state.items()
               if c["status"] == "draft"]
     retired = [claim_row(c, f"Retired: {esc(c['retired_why'])}") for c in state.values()
                if c["status"] == "retired"]
@@ -492,7 +510,8 @@ def synthesis_html(entry: dict[str, Any], superseded_by: str | None) -> str:
     if superseded_by:
         parts.append(f'<div class="meta">Superseded by {entry_link(superseded_by)}: the claims were'
                      " sealed again.</div>")
-    rows = [claim_row(c, reviewed_cell(c)) for c in sealed["claims"] if isinstance(c, dict)]
+    rows = [claim_row(c, reviewed_cell(c), label="Reviewed by") for c in sealed["claims"]
+            if isinstance(c, dict)]
     parts.append("<h2>Sealed claims</h2>" + claims_table(rows, "Reviewed by"))
     return "".join(parts)
 

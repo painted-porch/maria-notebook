@@ -294,7 +294,8 @@ def verify(book: Notebook, entries: list[dict[str, Any]]) -> list[str]:
     """
     Check every synthesis entry against the claims log it sealed, and against the rules of seal.
 
-    No label or correction may name a synthesis. Each synthesis holds exactly the fields seal
+    Only a synthesis may carry a seals record, and no label or correction may name one.
+    Each synthesis holds exactly the fields seal
     writes, each present, and its title matches its topic and occasion; the topic's claims log
     has a line at ``log_seq`` with exactly ``log_hash``; that line was the last when the
     synthesis was written (its entry count is below the synthesis's number, and the next
@@ -316,10 +317,12 @@ def verify(book: Notebook, entries: list[dict[str, Any]]) -> list[str]:
     list[str]
         One sentence per problem, naming the entry.
     """
+    problems = [f"{e.get('id')}: carries a seals record but is a {e.get('kind')}, not a synthesis"
+                for e in entries if FIELD in e and e.get("kind") != KIND]
     found = syntheses(entries)
     if not found:
-        return []
-    problems = _named(entries, {e.get("id") for e in found})
+        return problems
+    problems += _named(entries, {e.get("id") for e in found})
     topics: dict[str, list[str]] = {}
     last: dict[str, str] = {}
     logs: dict[str, _Replay] = {}

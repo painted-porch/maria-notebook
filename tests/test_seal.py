@@ -503,6 +503,12 @@ class TestVerify:
                  "data": [], "refs": [made["id"]], "topics": ["kinetics"]}, "Forger", verified=True)
         assert any(made["id"] in p and "correct" in p for p in problems_of(ready, fix["id"]))
 
+    def test_a_seal_rewritten_as_another_kind_is_reported(self, ready: journal.Notebook) -> None:
+        """Only a synthesis may carry a seals record; a seal turned into a note is caught."""
+        made = seal.seal(ready, "kinetics", "AAMAS 2027", author="J")
+        rewrite(ready, made["id"], lambda e: e.update(kind="note"))
+        assert any("seals" in p for p in problems_of(ready, made["id"]))
+
     def test_an_old_notebook_still_verifies(self, tmp_path: Path) -> None:
         """A notebook written before seals (entries without topics or code, a claims log) verifies."""
         nb = journal.Notebook.create(tmp_path / "old", owner="Jane Doe", lab="Example Lab", project="P")

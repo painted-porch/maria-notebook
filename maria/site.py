@@ -69,7 +69,7 @@ pre{font:12.5px/1.5 var(--mono);background:var(--panel);border:1px solid var(--l
 td .topic{font-size:11px;padding:1px 7px;margin:0 4px 2px 0;display:inline-block;}
 .stale{font:11px var(--mono);text-transform:uppercase;letter-spacing:.1em;color:var(--red);border:1px solid var(--red);border-radius:3px;padding:1px 6px;}
 h3{font-size:16px;margin:22px 0 6px;} details>summary{cursor:pointer;font:13px var(--mono);color:var(--mute);margin:18px 0 8px;}
-td .meta{display:block;margin-top:3px;} table.claims{table-layout:fixed;min-width:760px;} .claims td{overflow-wrap:break-word;} .claims td a{white-space:nowrap;}
+td .meta{display:block;margin-top:3px;} table.claims{table-layout:fixed;min-width:820px;} .claims td{overflow-wrap:break-word;} .claims td a{white-space:nowrap;}
 .tnav{display:flex;justify-content:space-between;gap:10px;font:12.5px var(--mono);margin:4px 0;}
 @media (max-width:560px){figure iframe{aspect-ratio:4/3;} h1{font-size:25px;}
   .tnav .long{display:none;} .tnav{align-items:center;}}
@@ -393,7 +393,7 @@ def reviewed_cell(claim: dict[str, Any]) -> str:
 
 def claims_table(rows: list[str], last: str) -> str:
     """Wrap claim rows in a table whose last column is headed ``last``."""
-    widths = "".join(f'<col style="width:{w}%">' for w in (6, 11, 32, 9, 18, 24))
+    widths = "".join(f'<col style="width:{w}%">' for w in (6, 12, 31, 9, 18, 24))
     return (f'<div class="tw"><table class="claims"><colgroup>{widths}</colgroup><thead><tr>'
             "<th>ID</th><th>Strength</th><th>Claim</th>"
             f"<th>Role</th><th>Evidence</th><th>{esc(last)}</th></tr></thead><tbody>"

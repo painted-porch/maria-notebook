@@ -509,6 +509,28 @@ class TestVerify:
         rewrite(ready, made["id"], lambda e: e.update(kind="note"))
         assert any("seals" in p for p in problems_of(ready, made["id"]))
 
+    def test_an_old_notebook_with_a_seals_section_keeps_working(self, tmp_path: Path) -> None:
+        """A notebook an older release made with a 'Seals' section verifies, adds and builds; seal refuses."""
+        nb = journal.Notebook.create(tmp_path / "old", owner="J", lab="L", project="P",
+                                     sections=["Objective", "Results"])
+        header = json.loads(nb.header_path.read_text())
+        header["sections"] = {"objective": "Objective", "seals": "Seals", "results": "Results"}
+        nb.header_path.write_text(json.dumps(header))  # as releases before seal allowed
+        nb = journal.Notebook(nb.root)
+        nb.add({"title": "t", "seals": "O-rings checked", "objective": "o"}, author="J",
+               new_topics=["kinetics"])
+        nb.correct("M-0001", "seals", "O-rings", "Gaskets", why="w", author="J")
+        claims.add(nb, "kinetics", "A claim.", strength="suggests", supporting=["M-0001"], author="D")
+        claims.adopt(nb, "kinetics", "C1", author="D")
+        claims.review(nb, "kinetics", "C1", author="R")
+        assert nb.verify() == []
+        nb.add({"title": "t2", "seals": "s"}, author="J", topics=["kinetics"])
+        assert nb.verify() == []
+        page = (site.build(nb, tmp_path / "out") / "M-0001.html").read_text()
+        assert "<h2>Seals</h2>" in page and "Gaskets" in page and "seals" in nb.render().lower()
+        with pytest.raises(journal.JournalError, match="section called 'Seals'"):
+            seal.seal(nb, "kinetics", "talk", author="J")
+
     def test_an_old_notebook_still_verifies(self, tmp_path: Path) -> None:
         """A notebook written before seals (entries without topics or code, a claims log) verifies."""
         nb = journal.Notebook.create(tmp_path / "old", owner="Jane Doe", lab="Example Lab", project="P")
